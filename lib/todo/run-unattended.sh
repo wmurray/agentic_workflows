@@ -11,6 +11,10 @@ case "$mode" in
 esac
 
 TODO_DIR="${TODO_DIR:-$HOME/.claude/todo}"
+# What a run keeps in TODO_DIR describes the day's work, so only its owner may read it.
+# claude gets the login's umask back, so a pulled or new vault file matches the rest.
+login_umask="$(umask)"
+umask 077
 day="${TODO_TODAY:-$(date +%F)}"
 log="$TODO_DIR/log/$day-$mode.log"
 # A schedule shows nobody the output, so the outcome goes to the day's log as well.
@@ -157,7 +161,7 @@ case "$prompt" in
 esac
 flags=(--permission-mode dontAsk --setting-sources project --strict-mcp-config --no-session-persistence)
 [ -n "${TODO_MODEL:-}" ] && flags+=(--model "$TODO_MODEL")
-(cd "$scratch" && exec python3 "$here/with-timeout.py" "$TIMEOUT" \
+(umask "$login_umask" && cd "$scratch" && exec python3 "$here/with-timeout.py" "$TIMEOUT" \
   "$CLAUDE_BIN" -p "$prompt" --append-system-prompt "$values" "${flags[@]}" \
   --allowedTools "${rules[@]}") </dev/null >"$reply" 2>&1 9>&- &
 pid=$!

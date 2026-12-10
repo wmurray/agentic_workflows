@@ -261,6 +261,12 @@ says "ticking a box in the note is allowed"    yes '^- \[x\] Review PR 12$'  cat
 says "  ... and the note keeps its mode"       yes '^640$'  stat -f %Lp "$note"
 (umask 022; todo note-put "$WORK/draft-note.md" "$WORK/vault/new-note.md" >/dev/null)
 says "a new note gets the mode the umask gives" yes '^644$'  stat -f %Lp "$WORK/vault/new-note.md"
+(umask 022; TODO_DIR="$WORK/private/todo" todo write "$FIX/draft-day.md" >/dev/null)
+says "a new list and its state are private, whatever the umask" yes '^600 600$'  sh -c 'stat -f %Lp -- "$@" | paste -sd" " -' sh "$WORK/private/todo/today.md" "$WORK/private/todo/today.state.json"
+says "  ... in a todo folder only you can open" yes '^700$'  stat -f %Lp "$WORK/private/todo"
+chmod 640 "$WORK/private/todo/today.md"
+(umask 022; TODO_DIR="$WORK/private/todo" todo write "$FIX/draft-day.md" >/dev/null)
+says "  ... and a list written again keeps its mode" yes '^640$'  stat -f %Lp "$WORK/private/todo/today.md"
 printf '# Tuesday\n\n## Notes\n-\n\n## Wins\n- [ ] \n' > "$note"
 printf '# Tuesday\n\n## Notes\n- Paired on the parser\n\n## Wins\n- Shipped the fix\n' > "$WORK/draft-note.md"
 says "empty template bullets may be filled in" yes '^exit=0$'  sh -c 'python3 "$0" note-put "$1" "$2" >/dev/null; echo "exit=$?"' "$TODO_PY" "$WORK/draft-note.md" "$note"
@@ -374,6 +380,18 @@ run daily >/dev/null
 says "  ... and its retry still gets the ticks /eod never read" yes '^- last list: \{"date": "2026-12-04", "folder": ".*/todo/archive/2026-12-04", "unread_ticks": \["Review PR #12 for the parser fix"\]\}$'  cat "$STUB_ARGS"
 run daily >/dev/null
 says "  ... until a run succeeds"              yes '^- last list: \{"date": null, "folder": null, "unread_ticks": \[\]\}$'  cat "$STUB_ARGS"
+
+# What a run makes is private in the todo folder, and gets the umask's mode in the vault.
+fresh; rm -f "$VAULT/Daily Notes/2026/12-December/2026-12-07-Monday.md"
+modes() { stat -f %Lp -- "$@" | paste -sd" " -; }
+(umask 022
+ runenv TODO_TODAY=2026-12-04 "$RUN" daily >/dev/null
+ TODO_TODAY=2026-12-04 todo tick pr-12 >/dev/null
+ runenv STUB_EXIT=3 "$RUN" daily >/dev/null)
+says "a run keeps its todo folder, log and kept report private" yes '^700 600 600$'  modes "$TODO_DIR" "$TODO_DIR/log/2026-12-07-daily.log" "$TODO_DIR/run/daily-last-list.json"
+NOTEPUT="$LISTONLY"' && printf "# Monday\\n" >note.md && python3 "$TODO_PY" note-put "$PWD/note.md" "$TODO_NOTE" >/dev/null'
+(umask 022; runenv STUB_DO="$NOTEPUT" "$RUN" daily >/dev/null)
+says "  ... and the note it makes gets the umask's mode" yes '^644 600$'  modes "$VAULT/Daily Notes/2026/12-December/2026-12-07-Monday.md" "$TODO_DIR/today.md"
 
 fresh; mkdir -p "$TODO_DIR"; echo "not a list" >"$TODO_DIR/today.md"; rm -f "$STUB_ARGS"
 says "a last list daily cannot archive fails in one line" yes '^exit=1 daily: cannot archive the last list: todo: .*/todo/today\.md has no todo header line$'  run daily

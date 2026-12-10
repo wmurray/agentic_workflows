@@ -28,7 +28,10 @@ Every command exits 0 on success. A refusal prints one line starting `todo:` and
 ## Files
 
 Two files under `$TODO_DIR` (default `~/.claude/todo`) are the interface, and `archive/`
-keeps earlier days' copies. They are local: never commit or sync them.
+keeps earlier days' copies. They are local: never commit or sync them. They describe your
+work, so only you can read them: `todo.py` and the runner make the folder 0700 and new files
+0600, whatever the umask. A file they replace keeps its mode, and a new note in the vault
+gets the mode your umask gives.
 
 | file | written by | holds |
 |---|---|---|

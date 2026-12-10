@@ -73,16 +73,21 @@ def readable(path):
     return path
 
 
-def atomic_write(path, text):
-    """Replace path with text in one step. It keeps its mode; a new file gets the umask's."""
+def umask_mode():
+    """The mode the umask gives a new file, as any editor of the vault would."""
+    umask = os.umask(0)
+    os.umask(umask)
+    return 0o666 & ~umask
+
+
+def atomic_write(path, text, mode=0o600):
+    """Replace path with text in one step. It keeps its mode; a new file gets mode."""
     folder = os.path.dirname(path) or "."
     os.makedirs(folder, exist_ok=True)
     try:
         mode = stat.S_IMODE(os.stat(path).st_mode)
     except FileNotFoundError:
-        umask = os.umask(0)
-        os.umask(umask)
-        mode = 0o666 & ~umask
+        pass
     fd, tmp = tempfile.mkstemp(dir=folder, prefix=".tmp-")
     try:
         with os.fdopen(fd, "w") as f:
@@ -109,7 +114,7 @@ def empty_state(date):
 @contextlib.contextmanager
 def locked():
     """Hold todo.py's exclusive lock, so writers take turns."""
-    os.makedirs(todo_dir(), exist_ok=True)
+    os.makedirs(todo_dir(), mode=0o700, exist_ok=True)
     with open(state_path() + ".lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
@@ -658,7 +663,7 @@ def cmd_apply(args):
             if proposal["choice"]["move"] != "drop":
                 file_under(lines, MOVE_SECTION[proposal["choice"]["move"]], backlog_line(proposal))
         if chosen:
-            atomic_write(path, "\n".join(lines))
+            atomic_write(path, "\n".join(lines), umask_mode())
         state["proposals"] = [p for p in state["proposals"] if not p["choice"]]
         print(f"filed {len(chosen)} of {len(chosen) + len(state['proposals'])} proposed moves")
     return 0
@@ -699,7 +704,7 @@ def cmd_note_put(args):
             lost = None
         if lost is not None:
             raise Refused(f"the new note drops a line already there: {lost}")
-        atomic_write(dest, text)
+        atomic_write(dest, text, umask_mode())
     print(dest)
     return 0
 
