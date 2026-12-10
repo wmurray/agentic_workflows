@@ -180,6 +180,15 @@ printf '%s' '[{"id":"pr-12","move":"drop"},{"id":"notes","move":"today"},{"id":"
 says "  ... next week surfaces Monday, by Friday; today stays today" yes '^notes:today:2026-12-11:null thread:nextweek:2026-12-14:2026-12-18$'  friday sh -c 'python3 "$0" show | jq -r "[.proposals[] | select(.move != \"drop\") | \"\(.id):\(.move):\(.date):\(.by)\"] | join(\" \")"' "$TODO_PY"
 
 echo "wipe: /eod clears the list once it has read it"
+# unproposed <cmd...>: run in a separate todo dir holding a list with no proposals
+unproposed() { TODO_DIR="$WORK/unproposed" "$@"; }
+unproposed todo write "$FIX/draft-day.md" >/dev/null
+unproposed todo tick pr-12 >/dev/null
+says "wipe refuses while an unticked item outside the Radar has no move" yes '^todo: "notes" is unticked and has no proposed move: propose one, or wipe --force$'  unproposed todo wipe
+says "  ... and the list stays"                yes '^<!-- todo v1 date:2026-12-07 -->$'  head -1 "$WORK/unproposed/today.md"
+says "an unknown wipe flag is refused"         yes '^todo: usage: wipe \[--force\]$'  unproposed todo wipe --now
+unproposed todo wipe --force
+says "wipe --force clears it anyway"           yes '^absent 0$'  sh -c '[ -e "$0/today.md" ] && printf "present " || printf "absent "; jq ".ticks | length" "$0/today.state.json"' "$WORK/unproposed"
 todo wipe >/dev/null
 says "today.md is gone"                        no  'exists'  sh -c '[ -e "$TODO_DIR/today.md" ] && echo exists'
 says "  ... the proposals stay for the panel"  yes '^0 items, 3 proposals$'  view '"\(.total) items, \(.proposals | length) proposals"'
@@ -313,7 +322,7 @@ runenv TODO_TODAY=2026-12-04 "$RUN" daily >/dev/null
 says "  ... and so does yesterday's list"     yes '^exit=1 daily: said ok but today.md has no list for 2026-12-07$'  runenv STUB_DO=true "$RUN" daily
 run daily >/dev/null
 says "eod ok with the list still there fails" yes '^exit=1 eod: said ok but today.md is still there$'  runenv STUB_DO=true "$RUN" eod
-says "eod ok after a wipe exits 0"            yes '^exit=0 eod: wrote the note and 6 items$'  runenv STUB_DO='python3 "$TODO_PY" wipe' "$RUN" eod
+says "eod ok after a wipe exits 0"            yes '^exit=0 eod: wrote the note and 6 items$'  runenv STUB_DO='python3 "$TODO_PY" wipe --force' "$RUN" eod
 
 # Friday's list, then Monday's daily, in both orders: /eod never ran, or it read the list.
 fresh
@@ -327,7 +336,7 @@ fresh
 runenv TODO_TODAY=2026-12-04 "$RUN" daily >/dev/null
 TODO_TODAY=2026-12-04 todo tick pr-12 >/dev/null
 printf '%s\n' "${moves/\"week\"/\"nextweek\"}" | TODO_TODAY=2026-12-04 todo propose
-runenv TODO_TODAY=2026-12-04 STUB_DO='python3 "$TODO_PY" wipe' "$RUN" eod >/dev/null
+runenv TODO_TODAY=2026-12-04 STUB_DO='python3 "$TODO_PY" wipe --force' "$RUN" eod >/dev/null
 says "eod archives nothing, and its run gets no last list" yes '^absent 0$'  sh -c '[ -e "$0/archive" ] && printf "present " || printf "absent "; grep -c "^- last list:" "$1"' "$TODO_DIR" "$STUB_ARGS"
 run daily >/dev/null
 says "after /eod read Friday's list, daily finds no unread ticks" yes '^- last list: \{"date": "2026-12-04", "folder": ".*/todo/archive/2026-12-04", "unread_ticks": \[\]\}$'  cat "$STUB_ARGS"
@@ -375,10 +384,10 @@ says "  ... run todo.py"                      yes '^Bash\(/.*/lib/todo/todo\.py 
 says "  ... run the gatherer"                 yes '^Bash\(/.*/lib/workspace-context\.sh \*\)$'  rules
 says "  ... and pull the vault"               yes "^Bash\($WORK/bin/vault-sync\.sh pull\)$"  rules
 says "  ... and nothing else"                 yes '^7$'  sh -c 'grep -A100 -x -- --allowedTools "$0" | tail -n +2 | wc -l | tr -d " "' "$STUB_ARGS"
-run daily >/dev/null; runenv STUB_DO='python3 "$TODO_PY" wipe' "$RUN" eod >/dev/null
+run daily >/dev/null; runenv STUB_DO='python3 "$TODO_PY" wipe --force' "$RUN" eod >/dev/null
 says "eod may not edit the backlog"           no  'Task Backlog'  rules
 says "  ... or push the vault"                no  'push'  rules
-run daily >/dev/null; runenv STUB_DO='python3 "$TODO_PY" wipe' EOD_UNATTENDED_PUSH=1 "$RUN" eod >/dev/null
+run daily >/dev/null; runenv STUB_DO='python3 "$TODO_PY" wipe --force' EOD_UNATTENDED_PUSH=1 "$RUN" eod >/dev/null
 says "EOD_UNATTENDED_PUSH=1 lets eod push"     yes "^Bash\($WORK/bin/vault-sync\.sh push\)$"  rules
 runenv EOD_UNATTENDED_PUSH=1 "$RUN" daily >/dev/null
 says "  ... but never daily"                  no  'push'  rules
@@ -400,9 +409,9 @@ says "  ... the Jira address the linking rule names" yes '^- Jira base URL: http
 says "  ... and the result-line contract"     yes '^UNATTENDED: ok <one-line summary>$'  cat "$STUB_ARGS"
 runenv TODO_TODAY=2026-12-08 "$RUN" daily >/dev/null
 says "a Tuesday gathers two days"             yes 'gather: .* --since "2 days ago" --jira-days 2 --recent-days 2$'  cat "$STUB_ARGS"
-run daily >/dev/null; runenv STUB_DO='python3 "$TODO_PY" wipe' "$RUN" eod >/dev/null
+run daily >/dev/null; runenv STUB_DO='python3 "$TODO_PY" wipe --force' "$RUN" eod >/dev/null
 says "eod gathers today only"                 yes 'gather: .* --since "today" --jira-days 1 --recent-days 1$'  cat "$STUB_ARGS"
-run daily >/dev/null; runenv STUB_DO='python3 "$TODO_PY" wipe' VAULT_SYNC="$WORK/none" "$RUN" eod >/dev/null
+run daily >/dev/null; runenv STUB_DO='python3 "$TODO_PY" wipe --force' VAULT_SYNC="$WORK/none" "$RUN" eod >/dev/null
 says "with no vault-sync, the run is told to skip it" yes '^- vault sync: none, skip the pull and push; push: no$'  cat "$STUB_ARGS"
 rm -f "$STUB_ARGS"
 says "a missing command file fails in one line" yes '^exit=1 daily: no command at .*/nocmd/daily\.md$'  runenv TODO_COMMANDS_DIR="$WORK/nocmd" "$RUN" daily
@@ -452,7 +461,7 @@ touch "$TODO_DIR/log/2026-11-23-eod.log" "$TODO_DIR/log/2026-11-24-daily.log" "$
 run daily >/dev/null
 says "a run keeps the last 14 days of logs, and files that aren't logs" yes '^2026-11-24-daily\.log notes\.txt$'  sh -c 'ls "$0" | grep -E "^(2026-11-|notes)" | paste -sd" " -' "$TODO_DIR/log"
 run daily >/dev/null; rm -f "$STUB_ARGS"
-says "a run that starts before TODO_NOT_BEFORE does nothing" yes '^exit=0 eod: skipped, started at [0-9:]{5}, before 24:00$'  runenv TODO_NOT_BEFORE=24:00 STUB_DO='python3 "$TODO_PY" wipe' "$RUN" eod
+says "a run that starts before TODO_NOT_BEFORE does nothing" yes '^exit=0 eod: skipped, started at [0-9:]{5}, before 24:00$'  runenv TODO_NOT_BEFORE=24:00 STUB_DO='python3 "$TODO_PY" wipe --force' "$RUN" eod
 says "  ... claude is not called"             yes '^absent$'  sh -c '[ -e "$0" ] && echo present || echo absent' "$STUB_ARGS"
 says "  ... and the list stays"               yes '^<!-- todo v1 date:2026-12-07 -->$'  head -1 "$TODO_DIR/today.md"
 says "TODO_NOT_BEFORE that isn't HH:MM fails, rather than skip every run" yes '^exit=1 eod: TODO_NOT_BEFORE must be HH:MM, got 5:30pm$'  runenv TODO_NOT_BEFORE=5:30pm "$RUN" eod

@@ -11,7 +11,7 @@ todo.py show                   # the list, ticks, proposals and today's move but
 todo.py tick ID [--undo]       # record a tick
 todo.py propose [MOVES]        # /eod's proposed moves for unticked items (JSON, stdin or a file)
 todo.py choose ID MOVE [--next YYYY-MM-DD] [--reason TEXT]   # a click on a proposed move
-todo.py wipe                   # delete the list and its ticks; proposals stay
+todo.py wipe [--force]         # delete the list and its ticks; proposals stay
 todo.py archive                # move an earlier day's list and sidecar to archive/<day>/
 todo.py apply --backlog PATH   # file every clicked move into the backlog
 todo.py note-put SRC DEST      # replace a daily note atomically, never losing a line
@@ -139,7 +139,8 @@ tags, as a row's does.
    `choose`.
 3. Evening: `/eod --unattended` reads `show`, ticks items the evidence shows done, and
    proposes one move for every unticked item outside the Radar. Radar items already live
-   in the backlog, so they need none. It then runs `wipe`.
+   in the backlog, so they need none. It then runs `wipe`, which refuses while an
+   unticked item outside the Radar has no proposed move, unless given `--force`.
 
 Nothing is filed until someone clicks. `apply` writes the backlog whole or not at all,
 before it forgets the proposals, so a failure files nothing twice.

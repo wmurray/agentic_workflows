@@ -533,8 +533,20 @@ def cmd_choose(args):
 
 
 def cmd_wipe(args):
-    """Delete today.md and its ticks after /eod has read them. Proposals stay."""
+    """wipe [--force]: delete today.md and its ticks after /eod has read them. Proposals stay.
+
+    Refuses while an unticked item outside the Radar has no proposed move, since the wipe
+    would lose it. --force wipes anyway.
+    """
+    if args not in ([], ["--force"]):
+        raise Refused("usage: wipe [--force]")
     with locked_state() as state:
+        if args != ["--force"]:
+            _, sections = read_list()
+            proposed = {p["id"] for p in state["proposals"]}
+            for item_id in (i["id"] for name in SECTIONS if name != "Radar" for i in sections[name]):
+                if item_id not in state["ticks"] and item_id not in proposed:
+                    raise Refused(f'"{item_id}" is unticked and has no proposed move: propose one, or wipe --force')
         state["ticks"] = {}
         with contextlib.suppress(FileNotFoundError):
             os.unlink(list_path())

@@ -30,7 +30,7 @@ The steps change like this:
    ```
 
    Take each move from `offers`: it holds only the moves allowed today, with their dates already worked out, so never reckon a weekday yourself. Use `tomorrow` for work that is still a priority and `week` for work to finish by the end of this week. On the week's last working day `week` is not offered, so use `nextweek`. Never propose `today`, since the day is over. Use `warm` with a `next` date for ongoing work with no deadline, `ice` with a `reason` for work blocked on someone or something, and `drop` for work that no longer matters. `propose` refuses a move that today does not offer. Then run `<todo> propose "<scratch>/moves.json"`. Nothing is filed now: You pick in the to-do panel, and the next `/daily` files only what you picked.
-9. Then run `<todo> wipe` to clear the list. Skip propose when nothing is left unticked, and skip propose and wipe when `show` gave no list.
+9. Then run `<todo> wipe` to clear the list. It refuses while an unticked item has no proposed move: propose one and run it again, and never pass `--force`. Skip propose when nothing is left unticked, and skip propose and wipe when `show` gave no list.
 10. Never push unless the system prompt says `push: yes`. Then run `<vault sync> push` at the end, unless today is Friday.
 
 The result line says what happened, like `UNATTENDED: ok updated 2026-12-10-Thursday, 5 of 9 done, 4 moves proposed`.
