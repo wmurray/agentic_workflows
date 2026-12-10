@@ -17,6 +17,9 @@ todo.py note-put SRC DEST      # replace a daily note atomically, never losing a
 
 run-unattended.sh daily|eod    # run /daily or /eod headless, for a schedule
 serve.py [--port N]            # the list as a page on 127.0.0.1
+
+launchd/schedule.py render daily|eod        # print a filled LaunchAgent plist; installs nothing
+launchd/schedule.py check daily|eod|PLIST   # say whether a scheduled run would start and sign in
 ```
 
 Every command exits 0 on success. A refusal prints one line starting `todo:` and exits 1.
@@ -234,10 +237,88 @@ without asking, and loads no user settings and no MCP servers. Its allow list is
 The model ends its reply with `UNATTENDED: ok <summary>` or `UNATTENDED: fail <reason>`.
 The runner prints that summary and exits 0, or prints one line and exits 1. It also
 checks the files themselves: daily must leave a list for today, and eod must leave none.
-Each run's full reply is appended to `$TODO_DIR/log/<day>-<mode>.log`.
 
-A scheduled job cannot renew a browser sign-in. Create a long-lived token with
-`claude setup-token` before you schedule the runner.
+Each run appends claude's full reply and one timestamped outcome line to
+`$TODO_DIR/log/<day>-<mode>.log`, so a run that fails before claude starts is logged too.
+A run deletes the logs dated more than 13 days before its own, which keeps 14 days.
+
+`VAULT` is required: unset, or still the template's `<your-vault>` placeholder, the run
+fails before it starts claude. `TODO_TIMEOUT` (whole seconds, default 1200) stops claude
+and every command it started, and the run fails. A TERM, INT or HUP sent to the runner
+stops them the same way. `TODO_MODEL`, when set, goes to claude as `--model`; unset,
+claude picks. `TODO_NOT_BEFORE=HH:MM` makes a run that starts earlier in the day exit 0
+and do nothing (see Scheduling).
+
+The run signs in the way claude finds: a claude.ai login in the login keychain,
+`CLAUDE_CODE_OAUTH_TOKEN`, or `ANTHROPIC_API_KEY`. A claude.ai login ends on a date
+`claude auth status --text` shows, and a run that nobody watches cannot sign in again.
+`schedule.py check` says which sign-in a job would use and warns before it ends.
+
+## Scheduling
+
+`launchd/` holds two LaunchAgent templates. `local.todo.daily.plist` runs
+`run-unattended.sh daily` at 08:30 Monday to Friday, and `local.todo.eod.plist` runs
+`run-unattended.sh eod` at 17:30. As they stand they cannot run: their paths are
+placeholders, and the runner refuses their vault. `launchd/schedule.py` fills them in and
+checks them. It never installs, loads or starts a job.
+
+`schedule.py render daily|eod` prints the filled plist. From your environment it sets:
+
+- the path of this checkout's runner, so render from the checkout the job should use
+- `VAULT`, which must be a folder
+- `CLAUDE_BIN`, as the full path of the `claude` on your `PATH`
+- `PATH`, as yours without relative entries, so the gatherer finds `gh`, `jira` and
+  `icalBuddy`
+- the time, from `TODO_DAILY_AT` or `TODO_EOD_AT` (`HH:MM`); the eod plist's
+  `TODO_NOT_BEFORE` follows it
+- each setting from the Config table, and each of the gatherer's (`SOURCE_DIR`, `REPOS`,
+  `GH_TEAM`, `GIT_AUTHOR`, `JIRA_PROJECT`, `JIRA_EMAIL`), that is set, since launchd reads
+  no shell profile
+
+It copies no secret. Without `JIRA_API_TOKEN` the gatherer's Jira lists come back empty,
+unless the `jira` CLI gets its token another way.
+
+`schedule.py check daily|eod|PLIST` runs no job. It builds the environment launchd gives
+the job, from your environment or from an installed plist, and prints a line for each of:
+
+| line | ok when |
+|---|---|
+| `runner` | the script the plist runs exists |
+| `vault` | `VAULT` is a folder |
+| `command` | `$TODO_COMMANDS_DIR/<mode>.md` has an "Unattended mode" section |
+| `claude` | `CLAUDE_BIN` is found on the job's `PATH` |
+| `sign-in` | `claude auth status`, run with that environment, says it is signed in |
+
+`sign-in` names the method (`claude.ai`, `oauth_token` for `CLAUDE_CODE_OAUTH_TOKEN`,
+`api_key` for `ANTHROPIC_API_KEY`) and when a claude.ai login ends. It warns when that is
+less than 7 days off, since the login can end up to 3 days before the date shown. Check
+exits 1 when any line says `fail`.
+
+Install a job (from the checkout's root):
+
+```sh
+lib/todo/launchd/schedule.py check daily && lib/todo/launchd/schedule.py render daily >~/Library/LaunchAgents/local.todo.daily.plist && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.todo.daily.plist
+lib/todo/launchd/schedule.py check eod && lib/todo/launchd/schedule.py render eod >~/Library/LaunchAgents/local.todo.eod.plist && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.todo.eod.plist
+```
+
+Uninstall a job:
+
+```sh
+launchctl bootout gui/$(id -u)/local.todo.daily && rm ~/Library/LaunchAgents/local.todo.daily.plist
+launchctl bootout gui/$(id -u)/local.todo.eod && rm ~/Library/LaunchAgents/local.todo.eod.plist
+```
+
+launchd reads a plist only when it loads it, so to change a time or a setting, uninstall
+the job and install it again. `schedule.py check ~/Library/LaunchAgents/local.todo.daily.plist`
+checks the installed file. `launchctl kickstart gui/$(id -u)/local.todo.daily` starts a
+run now; an eod run started before its time skips.
+
+The jobs load only in a logged-in session (`LimitLoadToSessionType` `Aqua`), where the
+login keychain is open. launchd starts a job missed while the Mac slept once it wakes,
+and skips one missed while the Mac was off. The eod plist's `TODO_NOT_BEFORE` stops an eod
+run that launchd starts the next morning from wiping that morning's list. The day's ticks
+are then not recorded, since the next daily run replaces the list, unless you run `/eod`
+yourself first. The runner writes its own log, so the plists set no `StandardOutPath`.
 
 ## Config
 
@@ -248,16 +329,21 @@ A scheduled job cannot renew a browser sign-in. Create a long-lived token with
 | `TODO_HOLIDAYS` | `$TODO_DIR/holidays.txt` | `todo.py`; missing means weekends only |
 | `TODO_WRITE_ROOT` | unset (runner: `$VAULT`) | `todo.py` |
 | `TODO_PORT` | `7341` | `serve.py`; `--port` overrides it, and `0` takes any free port |
-| `VAULT` | `~/Documents/Obsidian/<your-vault>` | runner |
+| `VAULT` | required | runner, `schedule.py` |
 | `BACKLOG_FILE` | `$VAULT/Areas/Engineering Process/Task Backlog.md` | runner |
 | `TODO_GATHER` | `../workspace-context.sh` | runner |
 | `VAULT_SYNC` | `../vault-sync.sh`; the pull and push are skipped when it is missing | runner |
 | `TODO_COMMANDS_DIR` | `~/.claude/commands` | runner |
-| `CLAUDE_BIN` | `claude` | runner |
+| `CLAUDE_BIN` | `claude` | runner; `schedule.py` writes its full path |
+| `TODO_MODEL` | unset, so claude picks | runner, as `--model` |
+| `TODO_TIMEOUT` | `1200` | runner; whole seconds |
+| `TODO_NOT_BEFORE` | unset | runner; `HH:MM`, set by the eod plist |
+| `TODO_DAILY_AT` | `08:30` | `schedule.py render daily` |
+| `TODO_EOD_AT` | `17:30` | `schedule.py render eod` |
 | `EOD_UNATTENDED_PUSH` | `0` | runner; `1` lets eod push the vault |
 
 ## Tests
 
-`test/smoke.sh` runs every command against temp folders and fixtures, the runner against a
-stub `claude`, and the page server's routes against a server it starts on a free port and
+`test/smoke.sh` runs every command against temp folders and fixtures, the runner and
+`schedule.py` against stub `claude`s, and the page server's routes against a server it starts on a free port and
 stops. It needs no network beyond 127.0.0.1 and no credentials.

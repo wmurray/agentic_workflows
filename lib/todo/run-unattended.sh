@@ -10,9 +10,35 @@ case "$mode" in
   *) echo "usage: run-unattended.sh daily|eod" >&2; exit 2 ;;
 esac
 
-fail() { echo "$mode: $*" >&2; exit 1; }
+TODO_DIR="${TODO_DIR:-$HOME/.claude/todo}"
+day="${TODO_TODAY:-$(date +%F)}"
+log="$TODO_DIR/log/$day-$mode.log"
+# A schedule shows nobody the output, so the outcome goes to the day's log as well.
+report() { echo "$mode: $*"; { echo "$(date '+%F %T') $mode: $*" >>"$log"; } 2>/dev/null; }
+fail() { report "$*" >&2; exit 1; }
+# The C locale keeps month and day names in English, as the vault's paths spell them.
+on() { LC_ALL=C date -j -v"$1" -f %F "$day" "$2"; }
+mkdir -p "$TODO_DIR/log" || fail "cannot make $TODO_DIR/log"
+# Keep the logs of today and the 13 days before it.
+oldest="$(on -13d +%F)"
+for f in "$TODO_DIR/log"/????-??-??-*.log; do
+  name="${f##*/}"
+  [[ -e "$f" && "${name:0:10}" < "$oldest" ]] && rm -f "$f"
+done
 
-VAULT="${VAULT:-$HOME/Documents/Obsidian/<your-vault>}"
+# launchd starts a job it missed during sleep at the next wake. An eod run on the morning
+# after would wipe the list that morning's daily wrote, so the schedule sets this.
+case "${TODO_NOT_BEFORE:-00:00}" in
+  [0-2][0-9]:[0-5][0-9]) ;;
+  *) fail "TODO_NOT_BEFORE must be HH:MM, got $TODO_NOT_BEFORE" ;;
+esac
+now="$(date +%H:%M)"
+if [[ -n "${TODO_NOT_BEFORE:-}" && "$now" < "$TODO_NOT_BEFORE" ]]; then
+  report "skipped, started at $now, before $TODO_NOT_BEFORE"; exit 0
+fi
+
+VAULT="${VAULT:-}"
+case "$VAULT" in ""|*"<your-vault>"*) fail "set VAULT to your vault's path" ;; esac
 [ -d "$VAULT" ] || fail "no vault at $VAULT"
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -22,16 +48,14 @@ GATHER="${TODO_GATHER:-$lib/workspace-context.sh}"
 VAULT_SYNC="${VAULT_SYNC:-$lib/vault-sync.sh}"
 BACKLOG_FILE="${BACKLOG_FILE:-$VAULT/Areas/Engineering Process/Task Backlog.md}"
 CLAUDE_BIN="${CLAUDE_BIN:-claude}"
+TIMEOUT="${TODO_TIMEOUT:-1200}"
+case "$TIMEOUT" in ""|0*|*[!0-9]*) fail "TODO_TIMEOUT must be whole seconds above 0, got $TIMEOUT" ;; esac
 COMMANDS_DIR="${TODO_COMMANDS_DIR:-$HOME/.claude/commands}"
 [ -f "$COMMANDS_DIR/$mode.md" ] || fail "no command at $COMMANDS_DIR/$mode.md"
-TODO_DIR="${TODO_DIR:-$HOME/.claude/todo}"
 # todo.py refuses note and backlog writes outside this root.
 TODO_WRITE_ROOT="${TODO_WRITE_ROOT:-$VAULT}"
 export TODO_DIR TODO_WRITE_ROOT
-day="${TODO_TODAY:-$(date +%F)}"
 
-mkdir -p "$TODO_DIR/log" || fail "cannot make $TODO_DIR/log"
-log="$TODO_DIR/log/$day-$mode.log"
 reply="$(mktemp)"
 trap 'rm -f "$reply"' EXIT
 
@@ -50,8 +74,6 @@ if [ "$mode" = eod ] && [ "${EOD_UNATTENDED_PUSH:-0}" = 1 ] && [ -x "$VAULT_SYNC
   push=yes; rules+=("Bash($VAULT_SYNC push)")
 fi
 
-# The C locale keeps month and day names in English, as the vault's paths spell them.
-on() { LC_ALL=C date -j -v"$1" -f %F "$day" "$2"; }
 note_of() { echo "$VAULT/Daily Notes/$(on "$1" +%Y/%m-%B/%Y-%m-%d-%A).md"; }
 if [ "$mode" = eod ]; then
   window=(today 1)
@@ -85,11 +107,19 @@ case "$prompt" in
   *'$ARGUMENTS'*) prompt="${prompt//\$ARGUMENTS/--unattended}" ;;
   *) prompt="$prompt"$'\n\nARGUMENTS: --unattended' ;;
 esac
-(cd "$scratch" && "$CLAUDE_BIN" -p "$prompt" --append-system-prompt "$values" \
-  --permission-mode dontAsk --setting-sources project --strict-mcp-config --no-session-persistence \
-  --allowedTools "${rules[@]}" </dev/null) >"$reply" 2>&1
-status=$?
+flags=(--permission-mode dontAsk --setting-sources project --strict-mcp-config --no-session-persistence)
+[ -n "${TODO_MODEL:-}" ] && flags+=(--model "$TODO_MODEL")
+(cd "$scratch" && exec python3 "$here/with-timeout.py" "$TIMEOUT" \
+  "$CLAUDE_BIN" -p "$prompt" --append-system-prompt "$values" "${flags[@]}" \
+  --allowedTools "${rules[@]}") </dev/null >"$reply" 2>&1 &
+pid=$!
+# claude runs in its own process group, out of reach of a signal sent to this script's
+# group, so hand the signal on. A trapped signal ends `wait` early; wait again for the stop.
+trap 'kill -TERM "$pid" 2>/dev/null' TERM INT HUP
+wait "$pid"; status=$?
+while kill -0 "$pid" 2>/dev/null; do wait "$pid"; status=$?; done
 { echo "--- $(date '+%F %T')"; cat "$reply"; } >>"$log"
+[ "$status" -ne 124 ] || fail "claude did not finish in ${TIMEOUT}s, see $log"
 [ "$status" -eq 0 ] || fail "claude exited $status, see $log"
 result="$(grep -E '^UNATTENDED: (ok|fail)( |$)' "$reply" | tail -1)"
 case "$result" in
@@ -104,4 +134,4 @@ fi
 if [ "$mode" = eod ] && [ -e "$TODO_DIR/today.md" ]; then
   fail "said ok but today.md is still there"
 fi
-echo "$mode: ${result#UNATTENDED: ok }"
+report "${result#UNATTENDED: ok }"

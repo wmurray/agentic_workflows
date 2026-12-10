@@ -318,6 +318,143 @@ says "todo.py inside the run may write only in the vault" yes "^$WORK/vault/Work
 runenv TODO_WRITE_ROOT="$WORK/vault/Work/Daily Notes" "$RUN" daily >/dev/null
 says "  ... or a narrower root the caller set" yes "^$WORK/vault/Work/Daily Notes "  cat "$STUB_ARGS.env"
 
+echo "run-unattended under a schedule: required vault, model, timeout, log rotation"
+says "VAULT unset fails in one line"          yes "^exit=1 daily: set VAULT to your vault's path\$"  runenv -u VAULT "$RUN" daily
+mkdir -p "$WORK/<your-vault>"
+says "  ... and so does the template's placeholder, even when it exists" yes "^exit=1 daily: set VAULT to your vault's path\$"  runenv VAULT="$WORK/<your-vault>" "$RUN" daily
+runenv TODO_MODEL=a-model "$RUN" daily >/dev/null
+says "TODO_MODEL picks claude's model"        yes '^a-model$'  after --model
+run daily >/dev/null
+says "  ... and claude picks it when unset"   no  '^--model$'  cat "$STUB_ARGS"
+says "a run past TODO_TIMEOUT is stopped and fails" yes '^exit=1 daily: claude did not finish in 1s, see .*/2026-12-07-daily\.log$'  runenv TODO_TIMEOUT=1 STUB_DO='sleep 5' "$RUN" daily
+# gone PIDFILE: "gone" once that process has exited, within 2s; "alive" otherwise
+gone() { local pid; pid="$(cat "$1")"; for _ in $(seq 20); do kill -0 "$pid" 2>/dev/null || { echo gone; return; }; sleep 0.1; done; echo alive; kill "$pid"; }
+runenv TODO_TIMEOUT=1 STUB_DO='sleep 30 & echo $! >"$STUB_ARGS.child"; wait' "$RUN" daily >/dev/null
+says "  ... with the commands claude started" yes '^gone$'  gone "$STUB_ARGS.child"
+rm -f "$STUB_ARGS.child"
+TODO_TIMEOUT=60 STUB_DO='sleep 30 & echo $! >"$STUB_ARGS.child"; wait' "$RUN" daily >/dev/null 2>&1 &
+runner=$!
+for _ in $(seq 50); do [ -s "$STUB_ARGS.child" ] && break; sleep 0.1; done
+kill -TERM "$runner"; wait "$runner"
+says "a signal to the runner stops claude and its commands" yes '^gone$'  gone "$STUB_ARGS.child"
+rm -f "$STUB_ARGS.child"
+# set -m gives the runner its own process group, as a terminal does, to send Ctrl-C's SIGINT to.
+bash -c 'set -m; "$@" & job=$!; for _ in $(seq 50); do [ -s "$STUB_ARGS.child" ] && break; sleep 0.1; done; kill -INT -- -"$job"; wait "$job"' _ \
+  env TODO_TIMEOUT=60 STUB_DO='sleep 30 & echo $! >"$STUB_ARGS.child"; wait' "$RUN" daily >/dev/null 2>&1
+says "  ... and so does Ctrl-C on a manual run" yes '^gone$'  gone "$STUB_ARGS.child"
+rm -f "$STUB_ARGS"
+says "TODO_TIMEOUT that isn't whole seconds fails in one line" yes '^exit=1 daily: TODO_TIMEOUT must be whole seconds above 0, got 20m$'  runenv TODO_TIMEOUT=20m "$RUN" daily
+says "  ... and so does 0"                    yes '^exit=1 daily: TODO_TIMEOUT must be whole seconds above 0, got 0$'  runenv TODO_TIMEOUT=0 "$RUN" daily
+says "  ... before claude is called"          yes '^absent$'  sh -c '[ -e "$0" ] && echo present || echo absent' "$STUB_ARGS"
+
+LOG="$TODO_DIR/log/2026-12-07-daily.log"
+run daily >/dev/null
+says "the day's log ends with the outcome, timestamped" yes '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:]{8} daily: wrote the note and 6 items$'  tail -1 "$LOG"
+runenv -u VAULT "$RUN" daily >/dev/null
+says "  ... even a fail before claude starts" yes " daily: set VAULT to your vault's path\$"  tail -1 "$LOG"
+touch "$TODO_DIR/log/2026-11-23-eod.log" "$TODO_DIR/log/2026-11-24-daily.log" "$TODO_DIR/log/notes.txt"
+run daily >/dev/null
+says "a run keeps the last 14 days of logs, and files that aren't logs" yes '^2026-11-24-daily\.log notes\.txt$'  sh -c 'ls "$0" | grep -E "^(2026-11-|notes)" | paste -sd" " -' "$TODO_DIR/log"
+run daily >/dev/null; rm -f "$STUB_ARGS"
+says "a run that starts before TODO_NOT_BEFORE does nothing" yes '^exit=0 eod: skipped, started at [0-9:]{5}, before 24:00$'  runenv TODO_NOT_BEFORE=24:00 STUB_DO='python3 "$TODO_PY" wipe' "$RUN" eod
+says "  ... claude is not called"             yes '^absent$'  sh -c '[ -e "$0" ] && echo present || echo absent' "$STUB_ARGS"
+says "  ... and the list stays"               yes '^<!-- todo v1 date:2026-12-07 -->$'  head -1 "$TODO_DIR/today.md"
+says "TODO_NOT_BEFORE that isn't HH:MM fails, rather than skip every run" yes '^exit=1 eod: TODO_NOT_BEFORE must be HH:MM, got 5:30pm$'  runenv TODO_NOT_BEFORE=5:30pm "$RUN" eod
+
+echo "schedule.py: the launchd templates, filled and checked, with nothing installed"
+SCHED="$HERE/../launchd/schedule.py"
+says "schedule.py with no job prints usage and exits 2" yes '^exit=2 usage: schedule\.py render daily\|eod, or check daily\|eod\|PLIST$'  runenv python3 "$SCHED" render lunch
+says "render refuses an unset VAULT"          yes "^exit=1 schedule: set VAULT to your vault's path\$"  runenv -u VAULT python3 "$SCHED" render daily
+says "  ... the template's placeholder"       yes "^exit=1 schedule: set VAULT to your vault's path\$"  runenv VAULT="$WORK/<your-vault>" python3 "$SCHED" render daily
+says "  ... and a vault that isn't there"     yes '^exit=1 schedule: no vault at .*/nope$'  runenv VAULT="$WORK/nope" python3 "$SCHED" render daily
+JOB="$WORK/job.plist"
+# render MODE [VAR=value...]: fill MODE's template into $JOB; field KEY.PATH: one value of $JOB
+render() { local mode="$1"; shift; env "$@" python3 "$SCHED" render "$mode" >"$JOB"; }
+field() { plutil -extract "$1" raw -o - "$JOB"; }
+render daily
+says "render prints a plist launchd can read" yes 'OK$'  plutil -lint "$JOB"
+says "  ... that runs this checkout's runner"  yes "^$(cd "$HERE/.." && pwd)/run-unattended\.sh\$"  field ProgramArguments.1
+says "  ... on your vault"                     yes "^$WORK/vault/Work\$"  field EnvironmentVariables.VAULT
+render daily CLAUDE_BIN=claude PATH="$WORK/bin:$PATH"
+says "  ... with claude's full path, found on PATH" yes "^$WORK/bin/claude\$"  field EnvironmentVariables.CLAUDE_BIN
+render daily PATH="$WORK/bin:/usr/bin:/bin"
+says "  ... and the PATH it was rendered with" yes "^$WORK/bin:/usr/bin:/bin\$"  field EnvironmentVariables.PATH
+render daily PATH="relative/bin:$WORK/bin::.:/usr/bin:/bin"
+says "  ... less the entries a job started in / would read differently" yes "^$WORK/bin:/usr/bin:/bin\$"  field EnvironmentVariables.PATH
+# slots: each weekday and time $JOB starts at, as "WEEKDAY HH:MM", space-separated
+slots() { python3 -c 'import plistlib,sys; print(" ".join("%d %02d:%02d" % (s["Weekday"], s["Hour"], s["Minute"]) for s in plistlib.load(open(sys.argv[1], "rb"))["StartCalendarInterval"]))' "$JOB"; }
+render daily
+says "the morning job starts weekdays at 08:30" yes '^1 08:30 2 08:30 3 08:30 4 08:30 5 08:30$'  slots
+render daily TODO_DAILY_AT=07:45
+says "  ... or at TODO_DAILY_AT"              yes '^1 07:45 2 07:45 3 07:45 4 07:45 5 07:45$'  slots
+render eod
+says "the evening job starts weekdays at 17:30" yes '^1 17:30 2 17:30 3 17:30 4 17:30 5 17:30$'  slots
+says "  ... and skips a start before then"    yes '^17:30$'  field EnvironmentVariables.TODO_NOT_BEFORE
+render eod TODO_EOD_AT=18:05
+says "  ... or at TODO_EOD_AT"                yes '^1 18:05 2 18:05 3 18:05 4 18:05 5 18:05$'  slots
+says "  ... and skips a start before that"    yes '^18:05$'  field EnvironmentVariables.TODO_NOT_BEFORE
+# has KEY: whether $JOB sets KEY for the job
+has() { plutil -extract "EnvironmentVariables.$1" raw -o - "$JOB" >/dev/null 2>&1 && echo present || echo absent; }
+render daily TODO_MODEL=a-model GH_TEAM=org/team
+says "render copies the settings it was given, as launchd won't read your shell profile" yes '^a-model$'  field EnvironmentVariables.TODO_MODEL
+says "  ... the gatherer's too"                yes '^org/team$'  field EnvironmentVariables.GH_TEAM
+fake_token=not-a-real-token
+render daily JIRA_API_TOKEN=$fake_token TODO_MODEL=
+says "  ... but no secrets"                   yes '^absent$'  has JIRA_API_TOKEN
+says "  ... nor TODO_TODAY, which would pin every run to one day" yes '^absent$'  has TODO_TODAY
+says "  ... and leaves the model to claude when unset" yes '^absent$'  has TODO_MODEL
+says "a time that isn't HH:MM fails in one line" yes '^exit=1 schedule: TODO_EOD_AT must be HH:MM, got 5:30pm$'  runenv TODO_EOD_AT=5:30pm python3 "$SCHED" render eod
+says "  ... and so does one without its leading zero" yes '^exit=1 schedule: TODO_DAILY_AT must be HH:MM, got 8:30$'  runenv TODO_DAILY_AT=8:30 python3 "$SCHED" render daily
+says "  ... or past the day's end"            yes '^exit=1 schedule: TODO_DAILY_AT must be HH:MM, got 24:00$'  runenv TODO_DAILY_AT=24:00 python3 "$SCHED" render daily
+says "render refuses a claude it can't find" yes '^exit=1 schedule: no claude at no-such-claude, set CLAUDE_BIN to its path$'  runenv CLAUDE_BIN=no-such-claude python3 "$SCHED" render daily
+
+# A claude that answers `auth status` from status.json beside it, as check runs it with
+# launchd's environment and so passes it none of ours. It keeps its arguments and environment.
+AUTH="$WORK/authbin"; mkdir -p "$AUTH"
+cat >"$AUTH/claude" <<'STUB'
+#!/bin/sh
+here="$(dirname "$0")"
+printf '%s\n' "$*" >>"$here/args"
+env >"$here/env"
+cat "$here/status.json"
+exit "$(cat "$here/exit" 2>/dev/null || echo 0)"
+STUB
+chmod +x "$AUTH/claude"
+# signed METHOD DAYS: a status signed in with METHOD whose sign-in ends DAYS from now
+signed() { printf '{"loggedIn": true, "authMethod": "%s", "apiProvider": "firstParty", "loginExpiresAt": "%s", "email": "someone@example.com"}' "$1" "$(date -u -v"$2"d +%Y-%m-%dT%H:%M:%S.000Z)" >"$AUTH/status.json"; }
+# Commands with the section an unattended run follows; the fixtures have none.
+mkdir -p "$WORK/readycmd"; for m in daily eod; do printf '# %s\n\n## Unattended mode\n' "$m" >"$WORK/readycmd/$m.md"; done
+check() { runenv CLAUDE_BIN="$AUTH/claude" TODO_COMMANDS_DIR="$WORK/readycmd" python3 "$SCHED" check "$@"; }
+# oneline CMD...: CMD's output on one line, to match its exit status and a later line together
+oneline() { "$@" | paste -sd" " -; }
+signed claude.ai +30
+says "check passes a job that's ready to run" yes '(^| )ok +sign-in: claude\.ai login, ends [A-Z][a-z]{2} [0-9]{1,2} [A-Z][a-z]{2} [0-9:]{5}$'  check daily
+says "check fails a command with no unattended section" yes "^exit=1 (.* )?fail +command: $FIX/commands/daily\.md has no Unattended mode section( |\$)"  oneline runenv CLAUDE_BIN="$AUTH/claude" python3 "$SCHED" check daily
+says "  ... asking claude only for its sign-in" yes '^auth status --json$'  cat "$AUTH/args"
+check daily >/dev/null
+says "  ... with launchd's environment, not this shell's" no '^STUB_ARGS='  cat "$AUTH/env"
+says "  ... plus the plist's"                 yes "^VAULT=$VAULT\$"  cat "$AUTH/env"
+render daily CLAUDE_BIN="$AUTH/claude" TODO_COMMANDS_DIR="$WORK/readycmd"
+says "check takes a plist's path too, to check the job as installed" yes '^exit=0 (.* )?ok +sign-in: claude\.ai login, ends '  oneline runenv -u VAULT -u CLAUDE_BIN python3 "$SCHED" check "$JOB"
+says "  ... and fails in one line on a plist that isn't there" yes '^exit=1 schedule: No such file or directory: .*/nope\.plist$'  runenv python3 "$SCHED" check "$WORK/nope.plist"
+rm -f "$AUTH/args"
+TEMPLATE="$HERE/../launchd/local.todo.daily.plist"
+says "  ... and fails the template as it stands, on its vault" yes "^exit=1 (.* )?fail +vault: set VAULT to your vault's path( |\$)"  oneline runenv python3 "$SCHED" check "$TEMPLATE"
+says "  ... and its runner"                  yes ' ?fail +runner: no runner at /path/to/agentic_workflows/lib/todo/run-unattended\.sh( |$)'  oneline runenv python3 "$SCHED" check "$TEMPLATE"
+says "  ... and its claude"                  yes ' fail +claude: no claude at /path/to/claude, set CLAUDE_BIN to its path( |$)'  oneline runenv python3 "$SCHED" check "$TEMPLATE"
+says "  ... without running a claude"         yes '^absent$'  sh -c '[ -e "$0" ] && echo present || echo absent' "$AUTH/args"
+printf '{"loggedIn": false, "authMethod": "none", "apiProvider": "firstParty"}' >"$AUTH/status.json"
+says "check fails a job claude can't sign in for" yes "^exit=1 .*fail +sign-in: not signed in, run claude and /login\$"  oneline check daily
+signed claude.ai -1
+says "  ... or one whose sign-in has ended"    yes '^exit=1 .*fail +sign-in: claude\.ai login ended [A-Z][a-z]{2} [0-9]{1,2} [A-Z][a-z]{2} [0-9:]{5}, run claude and /login$'  oneline check daily
+signed claude.ai +2
+says "check warns of a sign-in that ends within the week" yes '^exit=0 (.* )?warn +sign-in: claude\.ai login ends [A-Z][a-z]{2} [0-9]{1,2} [A-Z][a-z]{2} [0-9:]{5} or up to 3 days sooner, run claude and /login before then$'  oneline check daily
+printf '{"loggedIn": true, "authMethod": "oauth_token", "apiProvider": "firstParty", "loginExpiresAt": null}' >"$AUTH/status.json"
+says "check passes a token sign-in, which has no end date to warn of" yes '^exit=0 (.* )?ok +sign-in: oauth_token, no end date given$'  oneline check daily
+echo "keychain locked" >"$AUTH/status.json"; echo 3 >"$AUTH/exit"
+says "check fails when claude can't report its sign-in" yes '^exit=1 .*fail +sign-in: claude auth status exited 3: keychain locked$'  oneline check daily
+rm -f "$AUTH/exit"
+
 echo "serve: the page and its routes, every read and write through todo.py"
 SERVE_DIR="$WORK/serve"
 # sv <cmd...>: run against the server's todo dir
