@@ -676,6 +676,33 @@ says "an unknown route is a 404"             yes '^404 no route GET /nope$'  hit
 says "a GET on a write route is a 405"      yes '^405 /api/tick takes POST$'  hit '.error' GET /api/tick
 says "a write to an unknown route is a 404" yes '^404 no route POST /api/nope$'  hit '.error' POST /api/nope '{"id":"pr-12"}'
 says "a non-string next date is refused, not a crash" yes '^409 '  hit '.error' POST /api/choose '{"id":"pr-12","move":"warm","next":5}'
+says "a negative Content-Length is a 400, not a read that waits for the client to hang up" yes '^HTTP/1\.0 400 Bad Request \{"error": "send a Content-Length of 0 or more"\}$'  python3 -c '
+import socket, sys
+port = sys.argv[1]
+s = socket.create_connection(("127.0.0.1", int(port)), timeout=3)
+s.sendall(f"POST /api/tick HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: -1\r\n\r\n".encode())
+reply = s.recv(4096).decode().splitlines()
+print(reply[0], reply[-1])
+' "${URL##*:}"
+cat >"$WORK/hang.py" <<'PY'
+# Serve in-process with a 1s limit on todo.py, and hold todo.py's lock so a tick cannot finish.
+import fcntl, http.server, json, os, sys, threading, urllib.error, urllib.request
+sys.path.insert(0, sys.argv[1])
+import serve
+serve.TIMEOUT = 1
+lock = open(os.path.join(os.environ["TODO_DIR"], "today.state.json.lock"), "w")
+fcntl.flock(lock, fcntl.LOCK_EX)
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), serve.Handler)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+port = server.server_address[1]
+request = urllib.request.Request(f"http://127.0.0.1:{port}/api/tick", data=b'{"id":"pr-12"}', method="POST",
+                                 headers={"Content-Type": "application/json", "Host": f"127.0.0.1:{port}"})
+try:
+    urllib.request.urlopen(request, timeout=5)
+except urllib.error.HTTPError as e:
+    print(e.code, json.load(e)["error"])
+PY
+says "a todo.py that does not answer is a 503, not a dropped request" yes '^503 todo\.py did not answer in 1s$'  sv python3 "$WORK/hang.py" "$HERE/.."
 cp "$SERVE_DIR/today.md" "$WORK/today.good"
 printf '%s\n' '<!-- todo v1 date:2026-12-07 -->' '## Someday' '- Read the docs (~5m)' >"$SERVE_DIR/today.md"
 says "a list todo.py cannot read is a 500 with its line" yes '^500 unknown section "Someday"$'  hit '.error' GET /api/show

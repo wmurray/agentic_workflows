@@ -19,12 +19,22 @@ PAGE_POLICY = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsaf
                "connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
 
+TIMEOUT = 10
+
+
 class Refused(Exception):
     """todo.py said no; the message is its one line."""
 
 
+class Busy(Exception):
+    """todo.py did not answer in time, as when it waits on a lock."""
+
+
 def todo(*args):
-    done = subprocess.run([sys.executable, TODO_PY, *args], capture_output=True, text=True, timeout=10)
+    try:
+        done = subprocess.run([sys.executable, TODO_PY, *args], capture_output=True, text=True, timeout=TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise Busy(f"todo.py did not answer in {TIMEOUT}s")
     if done.returncode != 0:
         raise Refused(done.stderr.strip().removeprefix("todo: "))
     return done.stdout
@@ -82,6 +92,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             write(body)
         except Refused as e:
             return self.send_json(409, {"error": str(e)})
+        except Busy as e:
+            return self.send_json(503, {"error": str(e)})
         self.send_show()
 
     def send_show(self):
@@ -89,6 +101,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             view = json.loads(todo("show"))
         except Refused as e:
             return self.send_json(500, {"error": str(e)})
+        except Busy as e:
+            return self.send_json(503, {"error": str(e)})
         self.send_json(200, view)
 
     def log_message(self, format, *args):
@@ -96,8 +110,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def read_body(self, *keys):
         """The request's JSON object, or None after a 400 when it lacks a string key."""
+        length = self.headers.get("Content-Length") or "0"
+        if not (length.isascii() and length.isdigit()):
+            self.send_json(400, {"error": "send a Content-Length of 0 or more"})
+            return None
         try:
-            data = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
+            data = json.loads(self.rfile.read(int(length)))
         except ValueError:
             data = None
         if isinstance(data, dict) and all(isinstance(data.get(k), str) for k in keys):

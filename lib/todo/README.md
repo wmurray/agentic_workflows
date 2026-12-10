@@ -203,7 +203,8 @@ gains focus.
 
 Every read and write runs `todo.py`, so the server holds no state and writes no file
 itself. A refusal from `todo.py` comes back as a 409 whose `error` is its line without the
-`todo:`. A malformed body is a 400.
+`todo:`. A malformed body or a Content-Length that is not 0 or more is a 400, and a
+`todo.py` that does not answer in 10 seconds is a 503.
 
 The server listens on 127.0.0.1 only. It answers 403 to a request whose `Host` is not
 `127.0.0.1` or `localhost` at its port, so a page elsewhere cannot point its own name here,
