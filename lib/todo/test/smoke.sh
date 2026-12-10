@@ -59,6 +59,11 @@ says "an item with no estimate is refused"   yes '^exit=1 todo: no time estimate
 says "vague time words are refused"          yes '^exit=1 todo: vague time "a bit": Poke at the flaky spec for a bit \(~20m\)$'  draft $'## Priorities\n- Poke at the flaky spec for a bit (~20m)'
 says "a fourth priority is refused"          yes '^exit=1 todo: "Priorities" holds at most 3 items, got 4$'  draft $'## Priorities\n- Do A (~5m)\n- Do B (~5m)\n- Do C (~5m)\n- Do D (~5m)'
 says "a third radar item is refused"         yes '^exit=1 todo: "Radar" holds at most 2 items, got 3$'  draft $'## Radar\n- Do A (~5m)\n- Do B (~5m)\n- Do C (~5m)'
+says "a due date that is no date is refused"  yes '^exit=1 todo: bad due date "2026-13-45": Ship it \(due: 2026-13-45\) \(~15m\)$'  draft $'## Priorities\n- Ship it (due: 2026-13-45) (~15m)'
+says "  ... and so is a by date"               yes '^exit=1 todo: bad by date "2026-02-30": Ship it \(by: 2026-02-30\) \(~15m\)$'  draft $'## Priorities\n- Ship it (by: 2026-02-30) (~15m)'
+mkdir -p "$TODO_DIR"; printf '<!-- todo v1 date:2026-12-07 -->\n## Priorities\n- [ ] Ship it (due: 2026-13-45) (~15m) <!-- id:ship -->\n' >"$TODO_DIR/today.md"
+says "  ... and a list written by hand with one shows the reason in one line" yes '^todo: bad due date "2026-13-45": Ship it \(due: 2026-13-45\) \(~15m\)$'  todo show
+fresh
 says "one id twice in a section is refused"   yes '^exit=1 todo: id "pr-12" appears twice under "Needs your hands"$'  draft $'## Needs your hands\n- Review PR 12 (~15m) <!-- id:pr-12 -->\n- Rebase PR 12 (~5m) <!-- id:pr-12 -->'
 
 echo "write: sections other than Priorities and Radar have no cap"

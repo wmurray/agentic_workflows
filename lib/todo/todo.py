@@ -173,6 +173,9 @@ def parse_draft(text, known=None):
         vague = VAGUE_RE.search(item["text"])
         if vague:
             raise Refused(f'vague time "{vague.group(1)}": {item["text"]}')
+        for kind, value in TAG_RE.findall(item["text"]):
+            if not is_date(value):
+                raise Refused(f'bad {kind} date "{value}": {item["text"]}')
         item["id"] = item["id"] or known.get(" ".join(words(item["text"]))) or slug(item["text"])
         if any(other["id"] == item["id"] for other in sections[current]):
             raise Refused(f'id "{item["id"]}" appears twice under "{current}"')

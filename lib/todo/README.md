@@ -66,8 +66,8 @@ Priorities holds at most 3 items and Radar at most 2; the others hold any number
 
 A draft is the same shape without the header, the title or the markers. `write` refuses a
 draft with an unknown section, a line that is not a list item, an item with no estimate
-written as `(~15m)` or `(~2h)` at its end, a vague time ("a bit", "some time"), or too many
-items in a capped section.
+written as `(~15m)` or `(~2h)` at its end, a vague time ("a bit", "some time"), a due or by
+date that is not a real date, or too many items in a capped section.
 
 An item's id is the first five words of its text, without link URLs, the estimate or a
 `(due: ...)` or `(by: ...)` date, so a re-dated item keeps its id. An
