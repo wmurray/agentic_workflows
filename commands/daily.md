@@ -16,15 +16,15 @@ Only these tools work: Read on the vault and the scratch folder, Write and Edit 
 
 The steps change like this:
 
-1. Pull first. If the vault sync is a path, run `<vault sync> pull`. On a conflict, carry on with the local copy and name the conflicted files in the result line.
-2. Skip the step that calculates paths: the system prompt has them.
-3. Read today's note and yesterday's note as the steps say. A new note is drafted in the scratch folder, never written to the vault directly.
-4. Before promoting from the backlog, file the moves you chose in the to-do panel: `<todo> apply --backlog "<backlog>"`. It prints `filed N of M proposed moves`. Then promote Scheduled and Recurring items as the backlog step says, with the Edit tool, keeping any `(due: YYYY-MM-DD)` or `(by: YYYY-MM-DD)` on the line. Do not offer Warm items: the list's Radar section takes their place.
-5. Run the gather command exactly as given. Skip the ICM recall: an unattended run has no MCP servers.
-6. Draft the sections as the steps say, but never run `pr-bump.sh`. The last list is what `todo archive` moved aside before this run. Its `unread_ticks` are items ticked done that no `/eod` read, because it did not run: add each to "🌜 Yesterday, I" as done, unless a bullet there already says it.
-7. Skip the step that presents the draft and asks for additions. Ask nothing.
-8. Write the whole note to `<scratch>/note.md`, then run `<todo> note-put "<scratch>/note.md" "<today's note>"`. It writes through a temp file and refuses a note that drops or changes a line already there, so fill only what is empty and keep every line you wrote. If it refuses, fix the draft and run it once more. If it refuses again, reply fail with its message.
-9. Write today's to-do list, as below, then end with the result line.
+- a. Pull first. If the vault sync is a path, run `<vault sync> pull`. On a conflict, carry on with the local copy and name the conflicted files in the result line.
+- b. Skip the step that calculates paths: the system prompt has them.
+- c. Read today's note and yesterday's note as the steps say. A new note is drafted in the scratch folder, never written to the vault directly.
+- d. Before promoting from the backlog, file the moves you chose in the to-do panel: `<todo> apply --backlog "<backlog>"`. It prints `filed N of M proposed moves`. Then promote Scheduled and Recurring items as the backlog step says, with the Edit tool, keeping any `(due: YYYY-MM-DD)` or `(by: YYYY-MM-DD)` on the line. Do not offer Warm items: the list's Radar section takes their place.
+- e. Run the gather command exactly as given. Skip the ICM recall: an unattended run has no MCP servers.
+- f. Draft the sections as the steps say, but never run `pr-bump.sh`. The last list is what `todo archive` moved aside before this run. Its `unread_ticks` are items ticked done that no `/eod` read, because it did not run: add each to "🌜 Yesterday, I" as done, unless a bullet there already says it.
+- g. Skip the step that presents the draft and asks for additions. Ask nothing.
+- h. Write the whole note to `<scratch>/note.md`, then run `<todo> note-put "<scratch>/note.md" "<today's note>"`. It writes through a temp file and refuses a note that drops or changes a line already there, so fill only what is empty and keep every line you wrote. If it refuses, fix the draft and run it once more. If it refuses again, reply fail with its message.
+- i. Write today's to-do list, as below, then end with the result line.
 
 ### Today's to-do list
 
