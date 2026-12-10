@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>To-do</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%232563eb'/%3E%3Cpath d='M4 8.5l2.5 2.5L12 5.5' stroke='white' stroke-width='2' fill='none'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #fafaf9; --panel: #ffffff; --text: #1c1917; --muted: #78716c; --line: #e7e5e4;
+    --accent: #2563eb; --on-accent: #ffffff; --bad: #b91c1c; --bad-soft: #fee2e2;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1c1b1a; --panel: #252321; --text: #e7e5e4; --muted: #a8a29e; --line: #3a3836;
+      --accent: #60a5fa; --on-accent: #0f172a; --bad: #fca5a5; --bad-soft: #4c1d1d;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  }
+  header {
+    position: sticky; top: 0; z-index: 1; background: var(--bg);
+    padding: 14px 16px 10px; border-bottom: 1px solid var(--line);
+  }
+  .top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .date { font-weight: 600; font-size: 15px; }
+  .count { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .bar { height: 3px; margin-top: 8px; background: var(--line); border-radius: 2px; overflow: hidden; }
+  .bar > div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+  main { padding: 4px 16px 24px; }
+  h2 {
+    margin: 18px 0 6px; font-size: 11px; font-weight: 600; letter-spacing: .06em;
+    text-transform: uppercase; color: var(--muted);
+  }
+  ul, ol { list-style: none; margin: 0; padding: 0; }
+  ol { counter-reset: step; }
+  li.item { display: flex; align-items: flex-start; gap: 8px; padding: 5px 0; }
+  ol > li.item::before {
+    counter-increment: step; content: counter(step); flex: 0 0 16px; text-align: right;
+    color: var(--muted); font-variant-numeric: tabular-nums; padding-top: 1px;
+  }
+  li.item input { margin: 3px 0 0; flex: none; accent-color: var(--accent); }
+  li.item label { flex: 1; min-width: 0; cursor: pointer; overflow-wrap: anywhere; }
+  li.item.done label .words { color: var(--muted); text-decoration: line-through; }
+  .chip {
+    display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 8px;
+    font-size: 12px; color: var(--muted); border: 1px solid var(--line); white-space: nowrap;
+  }
+  .chip.today { color: var(--accent); border-color: var(--accent); font-weight: 600; }
+  li.item.done .chip.today { color: var(--muted); border-color: var(--line); font-weight: 400; }
+  a { color: var(--accent); }
+  code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .empty { color: var(--muted); padding: 24px 0 4px; }
+  .alert {
+    display: flex; gap: 8px; align-items: flex-start; margin: 10px 16px 0; padding: 8px 10px;
+    border-radius: 6px; background: var(--bad-soft); color: var(--bad);
+  }
+  .alert span { flex: 1; }
+  .alert button { background: none; border: 0; color: inherit; cursor: pointer; font-size: 16px; line-height: 1; }
+  .moves { margin-top: 22px; padding-top: 4px; border-top: 1px solid var(--line); }
+  .hint { color: var(--muted); font-size: 12px; margin: -2px 0 8px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+    padding: 10px 12px; margin: 8px 0;
+  }
+  .card .what { overflow-wrap: anywhere; }
+  .card .why { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .card .why b { color: var(--text); font-weight: 600; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .buttons button, .ask button {
+    font: inherit; font-size: 12px; padding: 3px 9px; border-radius: 6px; cursor: pointer;
+    border: 1px solid var(--line); background: var(--bg); color: var(--text);
+  }
+  .buttons button.proposed { border-style: dashed; border-color: var(--muted); }
+  .buttons button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .buttons button:disabled, .ask button:disabled { opacity: .5; cursor: default; }
+  .ask { display: flex; gap: 6px; margin-top: 8px; }
+  .ask input {
+    flex: 1; min-width: 0; font: inherit; font-size: 12px; padding: 3px 6px; border-radius: 6px;
+    border: 1px solid var(--line); background: var(--bg); color: var(--text);
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="top"><span class="date" id="date">To-do</span><span class="count" id="count"></span></div>
+  <div class="bar"><div id="bar"></div></div>
+</header>
+<div id="alert"></div>
+<main id="main"></main>
+<script>
+"use strict";
+
+const ESTIMATE = /\s*\(~(\d+(?:\.\d+)?[mh])\)\s*$/;
+const INLINE = /\[([^\]]*)\]\(([^)\s]*)\)|`([^`]+)`/g;
+const POLL_MS = 5000;
+
+let view = null;
+let asking = null;
+let inFlight = false;
+let lost = false;
+
+function h(tag, attrs, ...children) {
+  const el = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs || {})) {
+    if (key.startsWith("on")) el.addEventListener(key.slice(2), value);
+    else if (value === true) el.setAttribute(key, "");
+    else if (value !== false && value != null) el.setAttribute(key, value);
+  }
+  for (const child of children.flat()) {
+    if (child != null && child !== false) el.append(child);
+  }
+  return el;
+}
+
+function shortDay(iso) {
+  const [y, m, d] = iso.split("-").map(Number);
+  const weekday = new Date(y, m - 1, d).toLocaleDateString("en-US", { weekday: "short" });
+  return `${weekday} ${iso.slice(5)}`;
+}
+
+function words(text) {
+  const out = [];
+  let last = 0;
+  for (const m of text.matchAll(INLINE)) {
+    out.push(text.slice(last, m.index));
+    if (m[3] !== undefined) out.push(h("code", {}, m[3]));
+    else if (/^https?:\/\//.test(m[2])) out.push(h("a", { href: m[2], target: "_blank", rel: "noopener noreferrer" }, m[1]));
+    else out.push(m[1]);
+    last = m.index + m[0].length;
+  }
+  out.push(text.slice(last));
+  return out;
+}
+
+function itemText(text) {
+  const est = text.match(ESTIMATE);
+  const body = est ? text.slice(0, est.index) : text;
+  return { body: words(body), estimate: est && est[1] };
+}
+
+async function api(method, path, body) {
+  let res;
+  try {
+    res = await fetch(path, {
+      method,
+      cache: "no-store",
+      headers: body ? { "Content-Type": "application/json" } : {},
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw new Error("Can't reach the server. Is serve.py still running?");
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `The server answered ${res.status}.`);
+  return data;
+}
+
+function showError(message) {
+  const box = document.getElementById("alert");
+  box.replaceChildren(message ? h("div", { class: "alert", role: "alert" },
+    h("span", {}, message),
+    h("button", { "aria-label": "Dismiss", onclick: () => showError(null) }, "×")) : "");
+}
+
+async function act(path, body) {
+  inFlight = true;
+  try {
+    view = await api("POST", path, body);
+    asking = null;
+    showError(null);
+  } catch (e) {
+    showError(e.message);
+  } finally {
+    inFlight = false;
+    render();
+  }
+}
+
+function row(item, section) {
+  const { body, estimate } = itemText(item.text);
+  const id = `${section}:${item.id}`;
+  const kicked = item.attrs && item.attrs.kicked;
+  return h("li", { class: item.done ? "item done" : "item" },
+    h("input", {
+      type: "checkbox", id, checked: item.done, disabled: inFlight,
+      onchange: (e) => act("/api/tick", { id: item.id, undo: !e.target.checked }),
+    }),
+    h("label", { for: id },
+      h("span", { class: "words" }, body),
+      estimate && h("span", { class: "chip" }, `~${estimate}`),
+      item.when && h("span", { class: item.when === "due today" ? "chip today" : "chip" }, item.when),
+      kicked && h("span", { class: "chip" }, `kicked ${kicked}x`)));
+}
+
+function section(sec, index) {
+  if (!sec.items.length) return null;
+  const list = sec.name === "Step-by-step order" ? "ol" : "ul";
+  return h("section", {},
+    h("h2", {}, sec.name),
+    h(list, {}, sec.items.map((item) => row(item, index))));
+}
+
+function ask(proposal, offer) {
+  const warm = offer.move === "warm";
+  const input = h("input", warm
+    ? { type: "date", "aria-label": "Next look", min: view.offers[0].date }
+    : { type: "text", "aria-label": "Why on ice", placeholder: "Why on ice?" });
+  const set = h("button", { type: "submit", disabled: true }, "Set");
+  input.addEventListener("input", () => { set.disabled = !input.value.trim(); });
+  const form = h("form", {
+    class: "ask",
+    onsubmit: (e) => {
+      e.preventDefault();
+      const extra = warm ? { next: input.value } : { reason: input.value.trim() };
+      act("/api/choose", { id: proposal.id, move: offer.move, ...extra });
+    },
+  }, input, set, h("button", { type: "button", onclick: () => { asking = null; render(); } }, "Cancel"));
+  queueMicrotask(() => input.focus());
+  return form;
+}
+
+function card(proposal) {
+  const chosen = proposal.choice;
+  const needsInput = (offer) => (offer.move === "warm" || offer.move === "ice") && offer.move !== proposal.move;
+  const buttons = view.offers.map((offer) => h("button", {
+    type: "button",
+    class: offer.move === proposal.move ? "proposed" : null,
+    title: offer.move === proposal.move ? "Proposed" : null,
+    "aria-pressed": chosen && chosen.move === offer.move ? "true" : "false",
+    disabled: inFlight,
+    onclick: () => {
+      if (needsInput(offer)) { asking = { id: proposal.id, move: offer.move }; render(); }
+      else act("/api/choose", { id: proposal.id, move: offer.move });
+    },
+  }, offer.move === proposal.move && (offer.move === "warm" || offer.move === "ice") ? proposal.label : offer.label));
+  const open = asking && asking.id === proposal.id && view.offers.find((o) => o.move === asking.move);
+  return h("div", { class: "card" },
+    h("div", { class: "what" }, itemText(proposal.text).body),
+    h("div", { class: "why" }, "Proposed: ", proposal.label,
+      chosen && [" · Chosen: ", h("b", {}, chosen.label)]),
+    h("div", { class: "buttons" }, buttons),
+    open && ask(proposal, open));
+}
+
+function render() {
+  const main = document.getElementById("main");
+  if (!view) return;
+  const done = view.done, total = view.total;
+  document.getElementById("date").textContent = view.date ? shortDay(view.date) : "To-do";
+  document.getElementById("count").textContent = total ? `${done} of ${total} done` : "";
+  document.getElementById("bar").style.width = total ? `${(100 * done) / total}%` : "0";
+  document.title = total ? `${done} of ${total} · To-do` : "To-do";
+  const parts = view.date
+    ? view.sections.map(section)
+    : [h("p", { class: "empty" }, "No list yet. /daily writes one.")];
+  if (view.proposals.length) {
+    parts.push(h("section", { class: "moves" },
+      h("h2", {}, "Proposed moves"),
+      h("p", { class: "hint" }, "Only the moves you click are applied, by the next /daily."),
+      view.proposals.map(card)));
+  }
+  main.replaceChildren(...parts.filter(Boolean));
+}
+
+async function refresh() {
+  if (inFlight || asking) return;
+  try {
+    view = await api("GET", "/api/show");
+    if (lost) showError(null);
+    lost = false;
+  } catch (e) {
+    showError(e.message);
+    lost = true;
+  }
+  render();
+}
+
+refresh();
+setInterval(refresh, POLL_MS);
+window.addEventListener("focus", refresh);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+</script>
+</body>
+</html>

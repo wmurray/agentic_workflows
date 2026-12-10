@@ -111,6 +111,7 @@ says "Step-by-step order keeps the order /daily wrote" yes '^ship-the-release-no
 printf '%s' '[{"id":"ship-the-release-notes","move":"nextweek"},{"id":"renew-the-staging-certificate","move":"tomorrow"},{"id":"reply-to-the-design-thread","move":"drop"}]' | dl todo propose
 dl todo choose ship-the-release-notes nextweek >/dev/null
 dl todo choose renew-the-staging-certificate tomorrow >/dev/null
+says "a proposal's text leaves its tag to the labels too" yes '^Ship the release notes \(~30m\)$'  dlview '.proposals[] | select(.id=="ship-the-release-notes") | .text'
 cp "$FIX/backlog.md" "$WORK/backlog-dl.md"
 TODO_TODAY=2026-12-14 TODO_DIR="$WORK/deadlines" todo apply --backlog "$WORK/backlog-dl.md" >/dev/null
 says "re-filing replaces an old by date"        yes '^- \[ \] \[2026-12-14\] Ship the release notes \(by: 2026-12-18\)$'  cat "$WORK/backlog-dl.md"
@@ -140,6 +141,7 @@ propose() { local err rc; err="$(printf '%s\n' "$1" | todo propose 2>&1 >/dev/nu
 moves='[{"id":"notes","move":"tomorrow"},{"id":"thread","move":"week"},{"id":"bisect","move":"warm","next":"2026-12-14"}]'
 says "a full set of moves is accepted"         yes '^exit=0 $'  propose "$moves"
 says "this week surfaces the next working day, by the week's last" yes '^notes:tomorrow:2026-12-08:null thread:week:2026-12-08:2026-12-11 bisect:warm:2026-12-14:null$'  view '[.proposals[] | "\(.id):\(.move):\(.date):\(.by)"] | join(" ")'
+says "each proposal carries the label a display shows" yes '^Tomorrow \(Tue 12-08\)\|This week \(by Fri 12-11\)\|Warm \(next Mon 12-14\)$'  view '[.proposals[].label] | join("|")'
 says "a set that skips an unticked item is refused" yes '^exit=1 todo: no move for "thread"$'  propose '[{"id":"notes","move":"tomorrow"},{"id":"bisect","move":"drop"}]'
 says "a move for a ticked item is refused"     yes '^exit=1 todo: "pr-12" is ticked done and needs no move$'  propose "${moves%]},{\"id\":\"pr-12\",\"move\":\"drop\"}]"
 says "a move for an item not on the list is refused" yes '^exit=1 todo: no unticked item "ghost" outside the Radar$'  propose "${moves%]},{\"id\":\"ghost\",\"move\":\"drop\"}]"
@@ -159,6 +161,7 @@ echo "choose: a click records the decision the next /daily applies"
 choice() { view ".proposals[] | select(.id==\"$1\") | .choice | \"\(.move) \(.date) \(.by)\""; }
 todo choose notes week >/dev/null
 says "a click stores the chosen move with its dates" yes '^week 2026-12-08 2026-12-11$'  choice notes
+says "  ... and show labels the choice"           yes '^This week \(by Fri 12-11\)$'  view '.proposals[] | select(.id=="notes") | .choice.label'
 todo choose bisect warm >/dev/null
 says "accepting the proposed warm move keeps its next date" yes '^warm 2026-12-14 null$'  choice bisect
 says "a click on ice with no reason is refused" yes '^todo: "thread" moves to ice and needs a "reason"$'  todo choose thread ice
@@ -314,6 +317,67 @@ run daily >/dev/null
 says "todo.py inside the run may write only in the vault" yes "^$WORK/vault/Work $TODO_DIR\$"  cat "$STUB_ARGS.env"
 runenv TODO_WRITE_ROOT="$WORK/vault/Work/Daily Notes" "$RUN" daily >/dev/null
 says "  ... or a narrower root the caller set" yes "^$WORK/vault/Work/Daily Notes "  cat "$STUB_ARGS.env"
+
+echo "serve: the page and its routes, every read and write through todo.py"
+SERVE_DIR="$WORK/serve"
+# sv <cmd...>: run against the server's todo dir
+sv() { TODO_DIR="$SERVE_DIR" "$@"; }
+sv todo write < "$FIX/draft-day.md" >/dev/null
+mkfifo "$WORK/serve.ready"
+# No function wrapper here: $! must be the server itself, so the trap can stop it.
+TODO_DIR="$SERVE_DIR" python3 "$HERE/../serve.py" --port 0 >"$WORK/serve.ready" 2>"$WORK/serve.err" </dev/null &
+SERVE_PID=$!
+trap '{ kill "$SERVE_PID"; wait "$SERVE_PID"; } 2>/dev/null; rm -rf "$WORK"' EXIT
+exec 3<"$WORK/serve.ready"
+read -r -t 10 ready <&3 || ready="$(cat "$WORK/serve.err")"
+URL="${ready#todo: serving }"; URL="${URL%/}"
+says "it says where it listens, on 127.0.0.1"  yes '^todo: serving http://127\.0\.0\.1:[0-9]+/$'  echo "$ready"
+says "  ... and listens on no other address"  yes "^127\\.0\\.0\\.1:${URL##*:}\$"  sh -c 'lsof -nP -a -p "$0" -iTCP -sTCP:LISTEN -Fn | sed -n "s/^n//p"' "$SERVE_PID"
+# hit <jq> METHOD PATH [BODY [CONTENT-TYPE]]: print "<status> <body through jq>"
+hit() {
+  local jqx="$1" method="$2" path="$3" code
+  : >"$WORK/body"
+  if [ $# -ge 4 ]; then
+    code=$(curl -s -o "$WORK/body" -w '%{http_code}' -X "$method" -H "Content-Type: ${5:-application/json}" --data "$4" "$URL$path")
+  else
+    code=$(curl -s -o "$WORK/body" -w '%{http_code}' -X "$method" "$URL$path")
+  fi
+  printf '%s %s\n' "$code" "$(jq -rc "$jqx" "$WORK/body" 2>/dev/null || head -c 200 "$WORK/body")"
+}
+says "GET / is the page"                     yes '^200 text/html; charset=utf-8$'  curl -s -o /dev/null -w '%{http_code} %{content_type}' "$URL/"
+says "  ... which no other site may frame"     yes "^Content-Security-Policy: .*frame-ancestors 'none'"  curl -s -D - -o /dev/null "$URL/"
+says "GET /api/show is todo.py's view"        yes '^200 0 of 5$'  hit '"\(.done) of \(.total)"' GET /api/show
+says "POST /api/tick ticks and answers with the new view" yes '^200 1 of 5$'  hit '"\(.done) of \(.total)"' POST /api/tick '{"id":"pr-12"}'
+says "  ... and the tick is in todo.py's sidecar" yes '^pr-12$'  sv sh -c 'python3 "$0" show | jq -r ".sections[].items[] | select(.done) | .id" | sort -u' "$TODO_PY"
+says "an undo unticks"                        yes '^200 0 of 5$'  hit '"\(.done) of \(.total)"' POST /api/tick '{"id":"pr-12","undo":true}'
+says "a refusal is a 409 with todo.py's line"  yes '^409 no item "nope" on the list$'  hit '.error' POST /api/tick '{"id":"nope"}'
+printf '%s' '[{"id":"pr-12","move":"tomorrow"},{"id":"notes","move":"week"},{"id":"thread","move":"ice","reason":"waiting on the design review"},{"id":"bisect","move":"warm","next":"2026-12-14"}]' | sv todo propose
+pick() { printf '.proposals[] | select(.id=="%s") | .choice.label' "$1"; }
+says "POST /api/choose records a click"       yes '^200 Tomorrow \(Tue 12-08\)$'  hit "$(pick notes)" POST /api/choose '{"id":"notes","move":"tomorrow"}'
+says "  ... with a next date for warm"       yes '^200 Warm \(next Wed 12-16\)$'  hit "$(pick pr-12)" POST /api/choose '{"id":"pr-12","move":"warm","next":"2026-12-16"}'
+says "  ... and a reason for ice"             yes '^200 Ice: blocked on the vendor$'  hit "$(pick notes)" POST /api/choose '{"id":"notes","move":"ice","reason":"blocked on the vendor"}'
+
+echo "serve: only this machine's own page may write"
+# A cross-site form or a fetch with no preflight can only send a simple content type.
+says "a write that is not JSON is refused"    yes '^415 '  hit '.error' POST /api/tick '{"id":"pr-12"}' text/plain
+says "  ... and nothing is ticked"            yes '^200 0 of 5$'  hit '"\(.done) of \(.total)"' GET /api/show
+# status <curl args...>: the status code alone
+status() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+says "a request naming another host is refused" yes '^403$'  status -H "Host: rebind.example:${URL##*:}" "$URL/api/show"
+
+echo "serve: a bad request gets one line back"
+says "a body that is not a JSON object is a 400" yes '^400 send a JSON object with a string "id"$'  hit '.error' POST /api/tick '{"id":'
+says "an unknown route is a 404"             yes '^404 no route GET /nope$'  hit '.error' GET /nope
+says "a GET on a write route is a 405"      yes '^405 /api/tick takes POST$'  hit '.error' GET /api/tick
+says "a write to an unknown route is a 404" yes '^404 no route POST /api/nope$'  hit '.error' POST /api/nope '{"id":"pr-12"}'
+says "a non-string next date is refused, not a crash" yes '^409 '  hit '.error' POST /api/choose '{"id":"pr-12","move":"warm","next":5}'
+cp "$SERVE_DIR/today.md" "$WORK/today.good"
+printf '%s\n' '<!-- todo v1 date:2026-12-07 -->' '## Someday' '- Read the docs (~5m)' >"$SERVE_DIR/today.md"
+says "a list todo.py cannot read is a 500 with its line" yes '^500 unknown section "Someday"$'  hit '.error' GET /api/show
+cp "$WORK/today.good" "$SERVE_DIR/today.md"
+says "a taken port is one line and exit 1"  yes "^exit=1 todo: port ${URL##*:} is taken; set TODO_PORT or pass --port\$"  \
+  sh -c 'err="$(python3 "$0" --port "$1" 2>&1 </dev/null >/dev/null)"; echo "exit=$? $err"' "$HERE/../serve.py" "${URL##*:}"
+says "requests leave its log quiet (the page polls)" no '.'  cat "$WORK/serve.err"
 
 echo
 if [ "$fail" -eq 0 ]; then grn "$pass passed, 0 failed"; else red "$pass passed, $fail FAILED"; fi

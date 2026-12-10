@@ -16,6 +16,7 @@ todo.py apply --backlog PATH   # file every clicked move into the backlog
 todo.py note-put SRC DEST      # replace a daily note atomically, never losing a line
 
 run-unattended.sh daily|eod    # run /daily or /eod headless, for a schedule
+serve.py [--port N]            # the list as a page on 127.0.0.1
 ```
 
 Every command exits 0 on success. A refusal prints one line starting `todo:` and exits 1.
@@ -111,15 +112,19 @@ then by-items by date. Undated items, and the whole Step-by-step order, keep the
 `show` also prints `offers`: the move buttons for the day it runs, each with its label and
 the dates it would file, such as
 `{"move": "week", "label": "This week (by Fri 12-11)", "date": "2026-12-11", "by": "2026-12-11"}`.
-A display draws its buttons from it rather than reckoning dates itself.
+A display draws its buttons from it rather than reckoning dates itself. Each proposal, and
+each choice, also carries a `label`: the words a display shows for it, such as
+`Warm (next Mon 12-14)` or `Ice: waiting on review`. A proposal's `text` leaves out its date
+tags, as a row's does.
 
 ## Lifecycle
 
 1. Morning: `/daily --unattended` runs `apply`, which files each clicked move and drops
    those proposals. Unclicked proposals stay and show again. It then writes the new list.
    On a new day `write` clears the previous day's ticks.
-2. Day: a display shows `today.md` with the ticks from the sidecar and calls `tick`. It
-   shows the proposals with a button per move and calls `choose`.
+2. Day: a display (such as [the page](#the-page)) shows `today.md` with the ticks from the
+   sidecar and calls `tick`. It shows the proposals with a button per move and calls
+   `choose`.
 3. Evening: `/eod --unattended` reads `show`, ticks items the evidence shows done, and
    proposes one move for every unticked item outside the Radar. Radar items already live
    in the backlog, so they need none. It then runs `wipe`.
@@ -154,6 +159,44 @@ its dates from the day of the click, and `/eod`'s proposals from the list's day.
 estimate and any old `(by: ...)` are dropped from the filed text; a `(due: ...)` stays.
 `warm` needs a `next` date and `ice` a `reason`; a click on the proposed move reuses the
 proposed ones. The `ice` line uses the dash that backlog's existing On-ice lines use.
+
+## The page
+
+`serve.py` serves the list as one page on 127.0.0.1, at port `$TODO_PORT` (default 7341).
+It needs only the Python standard library, and the page needs no build step.
+
+```bash
+python3 lib/todo/serve.py
+```
+
+To open it as a window of its own, with no tabs or address bar:
+
+```bash
+open -na "Google Chrome" --args --app=http://127.0.0.1:7341/ --window-size=500,900
+```
+
+The page shows the list's day, the done count, each section that has items, and the
+proposed moves with a button per offer. A button for a Warm or Ice that was not proposed
+asks for what the move needs first: a date or a reason. A click on the proposed Warm or Ice
+reuses its date or reason. The page reloads the list every 5 seconds and when its window
+gains focus.
+
+| route | does |
+|---|---|
+| `GET /` | the page |
+| `GET /api/show` | `todo.py show` |
+| `POST /api/tick` `{"id", "undo"?}` | `todo.py tick`, then answers with the new `show` |
+| `POST /api/choose` `{"id", "move", "next"?, "reason"?}` | `todo.py choose`, then answers with the new `show` |
+
+Every read and write runs `todo.py`, so the server holds no state and writes no file
+itself. A refusal from `todo.py` comes back as a 409 whose `error` is its line without the
+`todo:`. A malformed body is a 400.
+
+The server listens on 127.0.0.1 only. It answers 403 to a request whose `Host` is not
+`127.0.0.1` or `localhost` at its port, so a page elsewhere cannot point its own name here,
+and 415 to a write that is not `application/json`, the only kind another site could send
+without a CORS preflight. It grants no preflight. The page's content policy lets it fetch
+only from its own server and lets no other site frame it.
 
 ## Writing daily notes
 
@@ -198,6 +241,7 @@ A scheduled job cannot renew a browser sign-in. Create a long-lived token with
 | `TODO_TODAY` | the system date | both; pins the day for tests |
 | `TODO_HOLIDAYS` | `$TODO_DIR/holidays.txt` | `todo.py`; missing means weekends only |
 | `TODO_WRITE_ROOT` | unset (runner: `$VAULT`) | `todo.py` |
+| `TODO_PORT` | `7341` | `serve.py`; `--port` overrides it, and `0` takes any free port |
 | `VAULT` | `~/Documents/Obsidian/<your-vault>` | runner |
 | `BACKLOG_FILE` | `$VAULT/Areas/Engineering Process/Task Backlog.md` | runner |
 | `TODO_GATHER` | `../workspace-context.sh` | runner |
@@ -208,5 +252,6 @@ A scheduled job cannot renew a browser sign-in. Create a long-lived token with
 
 ## Tests
 
-`test/smoke.sh` runs every command against temp folders and fixtures, and the runner
-against a stub `claude`. It needs no network and no credentials.
+`test/smoke.sh` runs every command against temp folders and fixtures, the runner against a
+stub `claude`, and the page server's routes against a server it starts on a free port and
+stops. It needs no network beyond 127.0.0.1 and no credentials.

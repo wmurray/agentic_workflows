@@ -258,6 +258,20 @@ def ordered(rows, day):
     return first + [next(dated) if r["due"] or r["by"] else r for r in rest]
 
 
+def move_label(m):
+    """The words a display shows for a proposed or chosen move."""
+    day = lambda key: short(datetime.date.fromisoformat(m[key]))
+    return {
+        "tomorrow": lambda: f"Tomorrow ({day('date')})",
+        "today": lambda: "Today",
+        "week": lambda: f"This week (by {day('by')})",
+        "nextweek": lambda: f"Next week (by {day('by')})",
+        "warm": lambda: f"Warm (next {day('date')})",
+        "ice": lambda: f"Ice: {m['reason']}",
+        "drop": lambda: "Drop",
+    }[m["move"]]()
+
+
 def view():
     date, sections = read_list()
     state = read_state()
@@ -276,7 +290,9 @@ def view():
         "done": sum(1 for i in unique if i in state["ticks"]),
         "total": len(unique),
         "sections": out,
-        "proposals": state["proposals"],
+        "proposals": [dict(p, text=TAG_RE.sub("", p["text"]), label=move_label(p),
+                           choice=p["choice"] and dict(p["choice"], label=move_label(p["choice"])))
+                      for p in state["proposals"]],
         "offers": offers(today()),
     }
 
