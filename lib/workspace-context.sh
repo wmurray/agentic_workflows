@@ -72,6 +72,12 @@ while [ $# -gt 0 ]; do
     *)             shift ;;
   esac
 done
+# Each repo is a folder name under SOURCE_DIR, so a "/" or ".." cannot reach outside it.
+for repo in $REPOS; do
+  case "$repo" in
+    */*|..|.) echo "workspace-context: --repos takes names of repos in SOURCE_DIR, got \"$repo\"" >&2; exit 1 ;;
+  esac
+done
 
 TODAY=$(date +%Y-%m-%d)
 NOW=$(date '+%-I:%M %p')

@@ -15,6 +15,7 @@ See README.md next to this file for the grammar, the sidecar schema and the life
 import contextlib
 import datetime
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -55,9 +56,17 @@ def inside(path, root):
     return os.path.commonpath([os.path.realpath(path), root]) == root
 
 
+def not_settings(path):
+    """Refuse a path in a vault's .obsidian folder, where plugins keep API keys."""
+    if ".obsidian" in os.path.realpath(path).split(os.sep):
+        raise Refused(f"will not touch the vault's .obsidian folder: {os.path.realpath(path)}")
+    return path
+
+
 def writable(path):
     """Return path if this run may write it. TODO_WRITE_ROOT, when set, fences every write
     to vault files inside one folder, so a test run cannot reach a real vault."""
+    not_settings(path)
     root = os.environ.get("TODO_WRITE_ROOT")
     if root and not inside(path, root):
         raise Refused(f"will not write outside TODO_WRITE_ROOT: {os.path.realpath(path)}")
@@ -128,13 +137,13 @@ def locked_state():
     so a click landing during a rewrite cannot be lost.
     """
     with locked():
-        try:
-            with open(state_path()) as f:
-                state = json.load(f)
-        except FileNotFoundError:
-            state = empty_state(today())
+        state = read_state()
         yield state
-        atomic_write(state_path(), json.dumps(state, indent=2) + "\n")
+        save_state(state)
+
+
+def save_state(state):
+    atomic_write(state_path(), json.dumps(state, indent=2) + "\n")
 
 
 def parse_item(line):
@@ -160,6 +169,9 @@ VAGUE_RE = re.compile(r"\b(a bit|some time|a while)\b", re.IGNORECASE)
 
 
 TAG_RE = re.compile(r"\s*\((due|by): (\d{4}-\d{2}-\d{2})\)")
+# A line break in a reason would start a new line in the backlog, so free text that reaches
+# a file is one line of printable characters. Tabs are allowed.
+CONTROL_RE = re.compile("[\x00-\x08\x0a-\x1f\x7f-\x9f\u2028\u2029]")
 
 
 def words(text):
@@ -189,6 +201,8 @@ def parse_draft(text, known=None):
         item = parse_item(line)
         if item is None:
             raise Refused(f'not a list item under "{current}": {line.strip()}')
+        if CONTROL_RE.search(item["text"]):
+            raise Refused(f'an item under "{current}" has a control character')
         if not ESTIMATE_RE.search(item["text"]):
             raise Refused(f"no time estimate like (~15m): {item['text']}")
         vague = VAGUE_RE.search(item["text"])
@@ -197,14 +211,36 @@ def parse_draft(text, known=None):
         for kind, value in TAG_RE.findall(item["text"]):
             if not is_date(value):
                 raise Refused(f'bad {kind} date "{value}": {item["text"]}')
-        item["id"] = item["id"] or known.get(" ".join(words(item["text"]))) or slug(item["text"])
-        if any(other["id"] == item["id"] for other in sections[current]):
-            raise Refused(f'id "{item["id"]}" appears twice under "{current}"')
-        sections[current].append(item)
+        key = " ".join(words(item["text"]))
+        made = not item["id"] and key not in known
+        item["id"] = item["id"] or known.get(key) or slug(item["text"])
+        sections[current].append(dict(item, key=key, made=made))
+    unique_ids(sections)
+    for name, items in sections.items():
+        ids = [item["id"] for item in items]
+        for twice in sorted({i for i in ids if ids.count(i) > 1}):
+            raise Refused(f'id "{twice}" appears twice under "{name}"')
     for name, cap in CAPS.items():
         if len(sections[name]) > cap:
             raise Refused(f'"{name}" holds at most {cap} items, got {len(sections[name])}')
     return sections
+
+
+def unique_ids(sections):
+    """Give items with different words different ids. A pinned id, or one an item kept from
+    the list it replaces, stays. An id made from the first five words gains a hash of all
+    the words when an item with other words holds it too, so one tick marks one item."""
+    items = [item for section in sections.values() for item in section]
+    keys, kept = {}, {}
+    for item in items:
+        keys.setdefault(item["id"], set()).add(item["key"])
+        if not item["made"]:
+            kept.setdefault(item["id"], set()).add(item["key"])
+    for item in items:
+        if item["made"] and len(keys[item["id"]]) > 1 and item["key"] not in kept.get(item["id"], ()):
+            item["id"] += "-" + hashlib.sha1(item["key"].encode()).hexdigest()[:6]
+    for item in items:
+        del item["key"], item["made"]
 
 
 def render(date, sections):
@@ -270,9 +306,15 @@ def read_list():
 def read_state():
     try:
         with open(state_path()) as f:
-            return json.load(f)
+            state = json.load(f)
     except FileNotFoundError:
         return empty_state(today())
+    except ValueError:
+        state = None
+    if not (isinstance(state, dict) and is_date(state.get("date"))
+            and isinstance(state.get("ticks"), dict) and isinstance(state.get("proposals"), list)):
+        raise Refused(f"{state_path()} is not a todo sidecar; move it aside and todo.py starts a new one")
+    return state
 
 
 def row(item, done):
@@ -482,6 +524,9 @@ def read_moves(args):
 
 
 def check_fields(item_id, move, next_date, reason):
+    for field, value in (("next date", next_date), ("reason", reason)):
+        if value is not None and CONTROL_RE.search(value):
+            raise Refused(f'"{item_id}" has a line break or other control character in its {field}')
     if move not in MOVES:
         raise Refused(f'unknown move "{move}" for "{item_id}", use {", ".join(MOVES[:-1])} or drop')
     if move == "warm" and not is_date(next_date):
@@ -554,6 +599,7 @@ def cmd_choose(args):
         check_fields(item_id, move, next_date, reason)
         date, by = resolve(item_id, move, today(), next_date)
         proposal["choice"] = {"move": move, "date": date, "by": by, "reason": reason}
+        proposal.pop("line", None)
     return 0
 
 
@@ -646,8 +692,9 @@ def file_under(lines, word, entry):
 def cmd_apply(args):
     """apply --backlog PATH: file every clicked move, then forget those proposals.
 
-    Unclicked proposals stay. The backlog is written whole or not at all, before the
-    sidecar, so a failure in between files nothing twice: the proposals are still there.
+    Unclicked proposals stay. Each clicked move's backlog line is saved in the sidecar
+    before the backlog is written, and a line already in the backlog is not filed again,
+    so an apply run again after a failure at any step files each move once.
     """
     if len(args) != 2 or args[0] != "--backlog":
         raise Refused("usage: apply --backlog PATH")
@@ -657,12 +704,16 @@ def cmd_apply(args):
         raise Refused(f"will file moves only in TODO_BACKLOG, not {os.path.realpath(path)}")
     with locked_state() as state:
         chosen = [p for p in state["proposals"] if p["choice"]]
-        with open(path) as f:
-            lines = f.read().split("\n")
         for proposal in chosen:
             if proposal["choice"]["move"] != "drop":
-                file_under(lines, MOVE_SECTION[proposal["choice"]["move"]], backlog_line(proposal))
-        if chosen:
+                proposal.setdefault("line", backlog_line(proposal))
+        save_state(state)
+        with open(path) as f:
+            lines = f.read().split("\n")
+        due = [p for p in chosen if "line" in p and p["line"] not in lines]
+        for proposal in due:
+            file_under(lines, MOVE_SECTION[proposal["choice"]["move"]], proposal["line"])
+        if due:
             atomic_write(path, "\n".join(lines), umask_mode())
         state["proposals"] = [p for p in state["proposals"] if not p["choice"]]
         print(f"filed {len(chosen)} of {len(chosen) + len(state['proposals'])} proposed moves")
@@ -690,7 +741,9 @@ def cmd_note_put(args):
     """note-put SRC DEST: replace DEST with SRC in one atomic step, never losing a line."""
     if len(args) != 2:
         raise Refused("usage: note-put SRC DEST")
-    src, dest = readable(args[0]), writable(args[1])
+    src, dest = not_settings(readable(args[0])), writable(args[1])
+    if os.path.islink(dest):
+        raise Refused(f"will not replace a symlink: {dest}")
     note = os.environ.get("TODO_NOTE")
     if note and os.path.realpath(dest) != os.path.realpath(note):
         raise Refused(f"will write only TODO_NOTE, not {os.path.realpath(dest)}")
@@ -722,11 +775,32 @@ COMMANDS = {
 }
 
 
+# What an unattended run may use, by the TODO_RUN that run-unattended.sh sets. A click, the
+# archive, an untick and a forced wipe are yours alone, so a run steered by what it read
+# cannot make them. The run's allow rules list the same subcommands.
+RUN_COMMANDS = {"daily": {"write", "note-put", "apply"},
+                "eod": {"show", "tick", "note-put", "propose", "wipe"}}
+
+
+def check_run(command, args):
+    if "TODO_RUN" not in os.environ:
+        return
+    run = os.environ["TODO_RUN"]
+    if run not in RUN_COMMANDS:
+        raise Refused(f'TODO_RUN must be daily or eod, got "{run}"')
+    if command not in RUN_COMMANDS[run]:
+        raise Refused(f"an unattended {run} run may not use {command}")
+    for flag in ("--undo", "--force"):
+        if flag in args:
+            raise Refused(f"an unattended run may not use {command} {flag}")
+
+
 def main(argv):
     if not argv or argv[0] not in COMMANDS:
         print(f"usage: todo.py {{{','.join(COMMANDS)}}} ...", file=sys.stderr)
         return 2
     try:
+        check_run(argv[0], argv[1:])
         return COMMANDS[argv[0]](argv[1:])
     except Refused as e:
         print(f"todo: {e}", file=sys.stderr)

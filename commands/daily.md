@@ -12,7 +12,7 @@ Skip this section unless the arguments include `--unattended`.
 
 In this mode `run-unattended.sh` started the run and nobody is watching. Its system prompt gives this run's values: today's note, yesterday's note, display, links, created, the gather command, backlog, scratch folder, `todo` (the path to `todo.py`), vault sync, the Jira base URL and the last list. Use them in place of the paths, dates and commands in the steps below. If the system prompt gives no such values, stop and reply `UNATTENDED: fail started without run-unattended.sh`.
 
-Only these tools work: Read on the vault and the scratch folder, Write and Edit in the scratch folder, Edit on the backlog, and Bash for `todo`, the gather command and the vault sync. Run each Bash command exactly as given, one per call, with no pipes, `&&`, `cd` or redirects. Read files with the Read tool.
+Only these tools work: Read on the daily notes, the backlog and the scratch folder, Write and Edit in the scratch folder, Edit on the backlog, and Bash for `<todo> write`, `<todo> note-put`, `<todo> apply`, the gather command exactly as given and the vault sync pull. Run each Bash command exactly as given, one per call, with no pipes, `&&`, `cd` or redirects. Read files with the Read tool.
 
 The steps change like this:
 

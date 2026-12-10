@@ -25,6 +25,10 @@ TIMEOUT = 10
 class Refused(Exception):
     """todo.py said no; the message is its one line."""
 
+    def __init__(self, message, status=409):
+        super().__init__(message)
+        self.status = status
+
 
 class Busy(Exception):
     """todo.py did not answer in time, as when it waits on a lock."""
@@ -36,11 +40,22 @@ def todo(*args):
     except subprocess.TimeoutExpired:
         raise Busy(f"todo.py did not answer in {TIMEOUT}s")
     if done.returncode != 0:
-        raise Refused(done.stderr.strip().removeprefix("todo: "))
+        # A refusal is one "todo: " line. Anything else is a crash, whose traceback stays
+        # off the page.
+        line = done.stderr.strip()
+        if "\n" in line or not line.startswith("todo: "):
+            raise Refused("todo.py stopped with an error; run it in a terminal to see why", 500)
+        raise Refused(line.removeprefix("todo: "))
     return done.stdout
 
 
+class BadRequest(Exception):
+    """The request's body is not one a write takes."""
+
+
 def tick(body):
+    if not isinstance(body.get("undo", False), bool):
+        raise BadRequest('send "undo" as true or false')
     todo("tick", body["id"], *(["--undo"] if body.get("undo") else []))
 
 
@@ -58,7 +73,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         """Refuse a request that names another host: a page on some other site can point
         its own name at 127.0.0.1 and read or write as if it were this page."""
         port = self.server.server_address[1]
-        if self.headers.get("Host") in (f"127.0.0.1:{port}", f"localhost:{port}"):
+        if (self.headers.get("Host") or "").lower() in (f"127.0.0.1:{port}", f"localhost:{port}"):
             return False
         self.send_json(403, {"error": "this server answers only to 127.0.0.1"})
         return True
@@ -90,8 +105,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         try:
             write(body)
+        except BadRequest as e:
+            return self.send_json(400, {"error": str(e)})
         except Refused as e:
-            return self.send_json(409, {"error": str(e)})
+            return self.send_json(e.status, {"error": str(e)})
         except Busy as e:
             return self.send_json(503, {"error": str(e)})
         self.send_show()
@@ -118,6 +135,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             data = json.loads(self.rfile.read(int(length)))
         except ValueError:
             data = None
+        if isinstance(data, dict) and any("\0" in v for v in data.values() if isinstance(v, str)):
+            self.send_json(400, {"error": "send text with no NUL character"})
+            return None
         if isinstance(data, dict) and all(isinstance(data.get(k), str) for k in keys):
             return data
         names = " and ".join(f'"{k}"' for k in keys)

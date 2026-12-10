@@ -33,7 +33,7 @@ done
 # launchd starts a job it missed during sleep at the next wake. An eod run on the morning
 # after would wipe the list that morning's daily wrote, so the schedule sets this.
 case "${TODO_NOT_BEFORE:-00:00}" in
-  [0-2][0-9]:[0-5][0-9]) ;;
+  [01][0-9]:[0-5][0-9]|2[0-3]:[0-5][0-9]) ;;
   *) fail "TODO_NOT_BEFORE must be HH:MM, got $TODO_NOT_BEFORE" ;;
 esac
 now="$(date +%H:%M)"
@@ -111,21 +111,6 @@ if [ "$mode" = daily ]; then
   last=$'\n'"- last list: $last"
 fi
 
-# The run may do only these. dontAsk denies the rest without asking. A rule's leading
-# "/" plus an absolute path makes the "//" that marks a path from the filesystem root.
-rules=("Read(/$VAULT/**)" "Read(/$scratch/**)" "Edit(/$scratch/**)")
-[ "$mode" = daily ] && rules+=("Edit(/$BACKLOG_FILE)")
-rules+=("Bash($TODO_PY *)" "Bash($GATHER *)")
-[ -x "$VAULT_SYNC" ] && rules+=("Bash($VAULT_SYNC pull)")
-push=no
-if [ "$mode" = eod ] && [ "${EOD_UNATTENDED_PUSH:-0}" = 1 ] && [ -x "$VAULT_SYNC" ]; then
-  push=yes; rules+=("Bash($VAULT_SYNC push)")
-fi
-
-note_of() { echo "$VAULT/Daily Notes/$(on "$1" +%Y/%m-%B/%Y-%m-%d-%A).md"; }
-# Inside the run, todo.py reads drafts only from scratch and writes only these two files.
-TODO_SCRATCH="$scratch" TODO_NOTE="$(note_of +0d)" TODO_BACKLOG="$BACKLOG_FILE"
-export TODO_SCRATCH TODO_NOTE TODO_BACKLOG
 if [ "$mode" = eod ]; then
   window=(today 1)
 elif [ "$(on +0d +%u)" = 1 ]; then
@@ -133,6 +118,34 @@ elif [ "$(on +0d +%u)" = 1 ]; then
 else
   window=("2 days ago" 2)
 fi
+gather="$GATHER --since \"${window[0]}\" --jira-days ${window[1]} --recent-days ${window[1]}"
+
+# The run may do only these. dontAsk denies the rest without asking. A rule's leading
+# "/" plus an absolute path makes the "//" that marks a path from the filesystem root.
+# Read stops at the daily notes and the backlog, clear of the vault's settings and plugin
+# keys. A Bash rule with no "*" matches only that exact command; "sub *" matches the
+# subcommand with any arguments. todo.py refuses a subcommand outside the mode's list too.
+rules=("Read(/$VAULT/Daily Notes/**)")
+if [ "$mode" = daily ]; then
+  rules+=("Read(/$BACKLOG_FILE)" "Read(/$scratch/**)" "Edit(/$scratch/**)" "Edit(/$BACKLOG_FILE)")
+  rules+=("Bash($TODO_PY write *)" "Bash($TODO_PY note-put *)" "Bash($TODO_PY apply *)")
+else
+  rules+=("Read(/$scratch/**)" "Edit(/$scratch/**)")
+  rules+=("Bash($TODO_PY show)" "Bash($TODO_PY tick *)" "Bash($TODO_PY note-put *)"
+          "Bash($TODO_PY propose *)" "Bash($TODO_PY wipe)")
+fi
+rules+=("Bash($gather)")
+[ -x "$VAULT_SYNC" ] && rules+=("Bash($VAULT_SYNC pull)")
+push=no
+if [ "$mode" = eod ] && [ "${EOD_UNATTENDED_PUSH:-0}" = 1 ] && [ -x "$VAULT_SYNC" ]; then
+  push=yes; rules+=("Bash($VAULT_SYNC push)")
+fi
+
+note_of() { echo "$VAULT/Daily Notes/$(on "$1" +%Y/%m-%B/%Y-%m-%d-%A).md"; }
+# Inside the run, todo.py reads drafts only from scratch, writes only these two files, and
+# takes only this mode's subcommands.
+TODO_SCRATCH="$scratch" TODO_NOTE="$(note_of +0d)" TODO_BACKLOG="$BACKLOG_FILE" TODO_RUN="$mode"
+export TODO_SCRATCH TODO_NOTE TODO_BACKLOG TODO_RUN
 if [ -x "$VAULT_SYNC" ]; then sync="$VAULT_SYNC"; else sync="none, skip the pull and push"; fi
 
 values="This is an unattended run of /$mode: nobody is watching, so never ask a question. Follow the command's \"Unattended mode\" section, and use these values in place of the command's own paths and dates.
@@ -143,7 +156,7 @@ values="This is an unattended run of /$mode: nobody is watching, so never ask a 
 - yesterday's note: $(note_of -1d)
 - display: $(on +0d '+%A, %B %-d, %Y'); yesterday link: $(on -1d +%Y-%m-%d-%A); tomorrow link: $(on +1d +%Y-%m-%d-%A)
 - created: $day $(date +%H:%M)
-- gather: $GATHER --since \"${window[0]}\" --jira-days ${window[1]} --recent-days ${window[1]}
+- gather: $gather
 - backlog: $BACKLOG_FILE; scratch: $scratch; todo: $TODO_PY
 - vault sync: $sync; push: $push
 - Jira base URL: $JIRA_BASE_URL, for \$JIRA_BASE_URL in the linking rule$last

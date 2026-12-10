@@ -41,7 +41,8 @@ gets the mode your umask gives.
 
 `todo.py` is the only writer. Writes go through a temp file and a rename, and every sidecar
 write holds an exclusive lock on `today.state.json.lock`, so a click during a rewrite is not
-lost.
+lost. A sidecar that is not one `todo.py` wrote, such as an empty file, is refused in one
+line by every command; move it aside and the next write starts a new one.
 
 ### `today.md`
 
@@ -75,8 +76,11 @@ date that is not a real date, or too many items in a capped section.
 An item's id is the first five words of its text, without link URLs, the estimate or a
 `(due: ...)` or `(by: ...)` date, so a re-dated item keeps its id. An
 item repeated in several sections has one id, so one tick covers every copy. When `write`
-replaces a list, an item whose words are unchanged keeps its id and so its tick. A draft
-can pin an id with its own `<!-- id:... -->` marker.
+replaces a list, an item whose words are unchanged keeps its id and so its tick. Two
+different items whose first five words match would share an id, so a new one gets a short
+hash of its full text added to its id; an item already on the list keeps its id and tick.
+A draft can pin an id with its own `<!-- id:... -->` marker. An item, a reason or a next
+date with a line break or another control character is refused.
 
 The checkboxes in `today.md` are always blank. Ticks live in the sidecar.
 
@@ -145,8 +149,10 @@ tags, as a row's does.
    in the backlog, so they need none. It then runs `wipe`, which refuses while an
    unticked item outside the Radar has no proposed move, unless given `--force`.
 
-Nothing is filed until someone clicks. `apply` writes the backlog whole or not at all,
-before it forgets the proposals, so a failure files nothing twice.
+Nothing is filed until someone clicks. `apply` saves each clicked move's backlog line in
+the sidecar first, then writes the backlog whole or not at all, then drops the filed
+proposals. A line already in the backlog is not filed again, so an `apply` run again after
+a failure at any step files each move once.
 
 ## Moves
 
@@ -206,11 +212,13 @@ gains focus.
 
 Every read and write runs `todo.py`, so the server holds no state and writes no file
 itself. A refusal from `todo.py` comes back as a 409 whose `error` is its line without the
-`todo:`. A malformed body or a Content-Length that is not 0 or more is a 400, and a
-`todo.py` that does not answer in 10 seconds is a 503.
+`todo:`. A `todo.py` that fails any other way is a 500 that says so in one line; its
+traceback stays off the page. A malformed body, an `undo` that is not `true` or `false`, a
+NUL in a field, or a Content-Length that is not 0 or more is a 400, and a `todo.py` that
+does not answer in 10 seconds is a 503.
 
 The server listens on 127.0.0.1 only. It answers 403 to a request whose `Host` is not
-`127.0.0.1` or `localhost` at its port, so a page elsewhere cannot point its own name here,
+`127.0.0.1` or `localhost` at its port, in any case, so a page elsewhere cannot point its own name here,
 and 415 to a write that is not `application/json`, the only kind another site could send
 without a CORS preflight. It grants no preflight. The page's content policy lets it fetch
 only from its own server and lets no other site frame it.
@@ -226,17 +234,20 @@ only by running `todo.py`.
 `note-put SRC DEST` replaces a note in one rename. It refuses when the new text drops or
 changes a line the note already has, in order. A checkbox may change state, and blank
 lines and empty template bullets (`-` or `- [ ]`) may go. So a run can fill and tick but
-never erase what someone wrote.
+never erase what someone wrote. It refuses to replace a symlink, and to read or write
+anything in a `.obsidian` folder, where the vault's plugins keep their settings and keys.
 
 `TODO_WRITE_ROOT`, when set, fences `note-put` and `apply` to one folder. The runner sets
 it to the vault, so a run with a temp vault cannot reach a real one.
 
-The runner also sets three tighter fences, since a run follows text it reads and its allow
-rule runs `todo.py` with any arguments. `TODO_SCRATCH` is the scratch folder: `write`,
-`propose` and `note-put` read a draft only from a file inside it, never stdin. `TODO_NOTE`
-is today's note, the only file `note-put` writes. `TODO_BACKLOG` is the backlog, the only
-file `apply` writes. So a run cannot copy a file from elsewhere into the vault, or write
-over another note.
+The runner also sets four tighter fences, since a run follows text it reads. `TODO_RUN` is
+the mode: the run may use only that mode's subcommands (daily: `write`, `note-put` and
+`apply`; eod: `show`, `tick`, `note-put`, `propose` and `wipe`), and never `--undo` or
+`--force`. `TODO_SCRATCH` is the scratch folder: `write`, `propose` and `note-put` read a
+draft only from a file inside it, never stdin. `TODO_NOTE` is today's note, the only file
+`note-put` writes. `TODO_BACKLOG` is the backlog, the only file `apply` writes. So a run
+cannot click its own proposals, copy a file from elsewhere into the vault, or write over
+another note.
 
 ## Running headless
 
@@ -249,12 +260,18 @@ starts. The run clears its scratch folder first, subfolders included.
 The run uses `--permission-mode dontAsk`, which denies any tool call not on the list
 without asking, and loads no user settings and no MCP servers. Its allow list is:
 
-- Read in the vault and in the run's scratch folder (`$TODO_DIR/run/<mode>`, also the
-  working directory)
-- Write and Edit in the scratch folder
-- Edit on the backlog file (daily only)
-- Bash for `todo.py`, the gatherer and `vault-sync.sh pull`; `push` only for eod with
-  `EOD_UNATTENDED_PUSH=1`
+- Read in the vault's `Daily Notes` folder and in the run's scratch folder
+  (`$TODO_DIR/run/<mode>`, also the working directory); daily also reads the backlog file
+- Write and Edit in the scratch folder, and Edit on the backlog file (daily only)
+- Bash for the mode's `todo.py` subcommands (daily: `write`, `note-put` and `apply`; eod:
+  `show`, `tick`, `note-put`, `propose` and `wipe`), the exact gather command line, and
+  `vault-sync.sh pull`; `push` only for eod with `EOD_UNATTENDED_PUSH=1`
+
+A rule with no `*` matches only that exact command, so `show` and `wipe` take no
+arguments and the gatherer takes no other repos. Claude Code checks each part of a command
+on its own, so a `;`, `&&`, pipe, newline, redirect, command substitution or leading
+`VAR=` cannot ride an allowed command. `TODO_LIVE=1 lib/todo/test/smoke.sh` checks these
+rules against one real `claude -p` run in a temp vault.
 
 The model ends its reply with `UNATTENDED: ok <summary>` or `UNATTENDED: fail <reason>`.
 The runner prints that summary and exits 0, or prints one line and exits 1. It also
@@ -269,7 +286,7 @@ fails before it starts claude. So is `JIRA_BASE_URL`, the address ticket links s
 with. `TODO_TIMEOUT` (whole seconds, default 1200) stops claude and every command it
 started, and the run fails. A TERM, INT or HUP sent to the runner stops them the same
 way. `TODO_MODEL`, when set, goes to claude as `--model`; unset, claude picks.
-`TODO_NOT_BEFORE=HH:MM` makes a run that starts earlier in the day exit 0 and do nothing
+`TODO_NOT_BEFORE=HH:MM` (00:00 to 23:59) makes a run that starts earlier in the day exit 0 and do nothing
 (see Scheduling). One run goes at a time: a run that starts while another holds
 `run/lock` waits `TODO_LOCK_WAIT` seconds (default 60), then exits 0 with a skip line.
 
