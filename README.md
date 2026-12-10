@@ -13,6 +13,7 @@ agents/          Agent definitions (feature-planner, Rails, TypeScript, and Go s
 skills/          Slash commands loaded by Claude Code
 commands/        Daily/weekly/review workflow commands
 lib/             Shell helpers (workspace context, PR radar)
+apps/            Native apps built with swift build (the to-do panel)
 ```
 
 ---
@@ -147,6 +148,8 @@ two local files: today's list and a sidecar of ticks and proposed backlog moves.
 filed into the backlog until someone clicks a move. `run-unattended.sh` runs either
 command headless under `claude -p` with a tight allow list, for a schedule. `serve.py`
 shows the list as a page on 127.0.0.1, with the checkboxes and move buttons.
+[`apps/todo-panel/`](apps/todo-panel/README.md) shows the same list in a floating
+menu-bar panel.
 `test/smoke.sh` runs it all with no network.
 
 See [`lib/todo/README.md`](lib/todo/README.md) for the file contract, the runner and the

@@ -1,0 +1,81 @@
+import Foundation
+
+/// What `todo.py show` prints: the list, its ticks, and the proposed moves with their buttons.
+public struct TodoView: Decodable, Equatable, Sendable {
+    public var date: String?
+    public var done: Int
+    public var total: Int
+    public var sections: [Section]
+    public var proposals: [Proposal]
+    public var offers: [Offer]
+
+    public struct Section: Decodable, Equatable, Sendable {
+        public var name: String
+        public var items: [Item]
+    }
+
+    public struct Item: Decodable, Equatable, Sendable {
+        public var id: String
+        public var text: String
+        public var attrs: [String: String]
+        public var done: Bool
+        public var due: String?
+        public var by: String?
+        public var when: String?
+    }
+
+    public struct Proposal: Decodable, Equatable, Sendable {
+        public var id: String
+        public var text: String
+        public var move: String
+        public var label: String
+        public var choice: Choice?
+    }
+
+    public struct Choice: Decodable, Equatable, Sendable {
+        public var move: String
+        public var label: String
+    }
+
+    public struct Offer: Decodable, Equatable, Sendable {
+        public var move: String
+        public var label: String
+        public var date: String?
+        public var by: String?
+    }
+}
+
+extension TodoView {
+    public var badge: String {
+        guard total > 0 else { return "" }
+        return done < total ? "\(total - done) left" : "all done"
+    }
+
+    /// The list's day as the page heads it ("Mon 12-07"), in any locale or time zone.
+    public var heading: String {
+        guard let date else { return "To-do" }
+        guard let day = ISODay.date(date) else { return date }
+        let weekday = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][ISODay.calendar.component(.weekday, from: day) - 1]
+        return "\(weekday) \(date.dropFirst(5))"
+    }
+}
+
+/// todo.py's YYYY-MM-DD days, as midnight UTC on the Gregorian calendar.
+public enum ISODay {
+    public static let calendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        return calendar
+    }()
+
+    public static func date(_ iso: String) -> Date? {
+        let parts = iso.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
+    }
+
+    public static func string(_ date: Date) -> String {
+        let day = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", day.year!, day.month!, day.day!)
+    }
+}

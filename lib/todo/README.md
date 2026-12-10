@@ -198,6 +198,12 @@ and 415 to a write that is not `application/json`, the only kind another site co
 without a CORS preflight. It grants no preflight. The page's content policy lets it fetch
 only from its own server and lets no other site frame it.
 
+## The panel
+
+[`apps/todo-panel/`](../../apps/todo-panel/README.md) is a menu-bar app that shows the
+same list in a floating panel, with a "7 left" badge. Like the page, it reads and writes
+only by running `todo.py`.
+
 ## Writing daily notes
 
 `note-put SRC DEST` replaces a note in one rename. It refuses when the new text drops or
