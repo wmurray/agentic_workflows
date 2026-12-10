@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# smoke.sh — the to-do file contract, driven through todo.py against temp dirs.
+# smoke.sh: the to-do file contract, driven through todo.py against temp dirs.
 #
 # Every case runs with TODO_DIR and the vault paths pointed at a fresh temp dir, and
 # TODO_TODAY pinned, so nothing here can reach ~/.claude/todo or a real vault.

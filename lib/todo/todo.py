@@ -203,8 +203,8 @@ def cmd_write(args):
     sections = parse_draft(read_input(args, "write [DRAFT]"), known_ids())
     with locked_state() as state:
         if state["date"] != today().isoformat():
-            # A new day: yesterday's ticks were read by /eod already. Proposals nobody
-            # clicked stay, so they show again until chosen.
+            # A new day that `archive` did not start, as with a list written by hand: the old
+            # ticks go. Proposals nobody clicked stay, so they show again until chosen.
             state["date"] = today().isoformat()
             state["ticks"] = {}
         atomic_write(list_path(), render(today(), sections))
