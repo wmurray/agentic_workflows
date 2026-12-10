@@ -239,7 +239,8 @@ over another note.
 `run-unattended.sh daily|eod` runs the command file as a `claude -p` prompt with
 `--unattended` as its argument. It passes this run's paths and dates in the system
 prompt, so the model's commands match exact allow rules. The command's "Unattended mode"
-section says how the steps change.
+section says how the steps change, and a command without one fails the run before claude
+starts. The run clears its scratch folder first, subfolders included.
 
 The run uses `--permission-mode dontAsk`, which denies any tool call not on the list
 without asking, and loads no user settings and no MCP servers. Its allow list is:

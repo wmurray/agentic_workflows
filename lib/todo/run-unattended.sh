@@ -53,6 +53,8 @@ TIMEOUT="${TODO_TIMEOUT:-1200}"
 case "$TIMEOUT" in ""|0*|*[!0-9]*) fail "TODO_TIMEOUT must be whole seconds above 0, got $TIMEOUT" ;; esac
 COMMANDS_DIR="${TODO_COMMANDS_DIR:-$HOME/.claude/commands}"
 [ -f "$COMMANDS_DIR/$mode.md" ] || fail "no command at $COMMANDS_DIR/$mode.md"
+grep -qE '^#+ Unattended mode[[:space:]]*$' "$COMMANDS_DIR/$mode.md" ||
+  fail "$COMMANDS_DIR/$mode.md has no Unattended mode section"
 # todo.py refuses note and backlog writes outside this root.
 TODO_WRITE_ROOT="${TODO_WRITE_ROOT:-$VAULT}"
 export TODO_DIR TODO_WRITE_ROOT
@@ -88,7 +90,7 @@ trap 'rm -f "$reply"' EXIT
 
 # Drafts go here. claude starts in it, so reads it allows by default stay in this folder.
 scratch="$TODO_DIR/run/$mode"
-mkdir -p "$scratch" && rm -f "$scratch"/* || fail "cannot clear $scratch"
+mkdir -p "$scratch" && find "$scratch" -mindepth 1 -delete || fail "cannot clear $scratch"
 
 # Today's list replaces the last one, so keep that, with the ticks /eod never read. The
 # report stays in $kept until a daily run succeeds: after a failed run the archive has

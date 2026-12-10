@@ -379,6 +379,10 @@ says "  ... with project settings only, so no user hooks or allow rules" yes '^p
 says "  ... with no MCP servers"              yes '^--strict-mcp-config$'  cat "$STUB_ARGS"
 says "  ... and no saved session"             yes '^--no-session-persistence$'  cat "$STUB_ARGS"
 says "  ... from the run's scratch folder"    yes '/todo/run/daily$'  cat "$STUB_ARGS.pwd"
+mkdir -p "$TODO_DIR/run/daily/old" "$WORK/keep"; touch "$TODO_DIR/run/daily/old/draft.md" "$WORK/keep/file"
+ln -s "$WORK/keep" "$TODO_DIR/run/daily/link"
+says "a run clears what the last left in its scratch folder, folders too" yes '^exit=0 '  run daily
+says "  ... and nothing outside it"            yes '^list\.md present$'  sh -c 'echo "$(ls -A "$0" | paste -sd" " -) $([ -e "$1" ] && echo present)"' "$TODO_DIR/run/daily" "$WORK/keep/file"
 
 printf '#!/bin/sh\necho "vault-sync $*"\n' >"$WORK/bin/vault-sync.sh"; chmod +x "$WORK/bin/vault-sync.sh"
 export VAULT_SYNC="$WORK/bin/vault-sync.sh"
@@ -401,7 +405,7 @@ says "  ... but never daily"                  no  'push'  rules
 
 run daily >/dev/null
 says "the prompt is the command, run with --unattended" yes '^Fixture daily command\. Arguments: --unattended$'  after -p
-mkdir -p "$WORK/plaincmd" && echo "Plain command." >"$WORK/plaincmd/daily.md"
+mkdir -p "$WORK/plaincmd" && printf 'Plain command.\n\n## Unattended mode\n' >"$WORK/plaincmd/daily.md"
 runenv TODO_COMMANDS_DIR="$WORK/plaincmd" "$RUN" daily >/dev/null
 says "  ... appended when the command has no \$ARGUMENTS" yes '^ARGUMENTS: --unattended$'  cat "$STUB_ARGS"
 run daily >/dev/null
@@ -422,6 +426,10 @@ run daily >/dev/null; runenv STUB_DO='python3 "$TODO_PY" wipe --force' VAULT_SYN
 says "with no vault-sync, the run is told to skip it" yes '^- vault sync: none, skip the pull and push; push: no$'  cat "$STUB_ARGS"
 rm -f "$STUB_ARGS"
 says "a missing command file fails in one line" yes '^exit=1 daily: no command at .*/nocmd/daily\.md$'  runenv TODO_COMMANDS_DIR="$WORK/nocmd" "$RUN" daily
+says "  ... before claude is called"          yes '^absent$'  sh -c '[ -e "$0" ] && echo present || echo absent' "$STUB_ARGS"
+rm -f "$STUB_ARGS"
+mkdir -p "$WORK/nosection" && printf '# daily\n\nNo section for runs nobody watches.\n' >"$WORK/nosection/daily.md"
+says "a command with no Unattended mode section fails in one line" yes '^exit=1 daily: .*/nosection/daily\.md has no Unattended mode section$'  runenv TODO_COMMANDS_DIR="$WORK/nosection" "$RUN" daily
 says "  ... before claude is called"          yes '^absent$'  sh -c '[ -e "$0" ] && echo present || echo absent' "$STUB_ARGS"
 run daily >/dev/null
 says "todo.py inside the run may write only in the vault" yes "^$WORK/vault/Work $TODO_DIR\$"  cat "$STUB_ARGS.env"
@@ -579,7 +587,7 @@ echo 1 >"$JIRA/exit"
 says "check warns, and passes, when jira can't sign in with the job's environment" yes "^exit=0 (.* )?warn +jira: jira me exited 1 with the job's environment, so the gather's Jira lists will be empty: check by hand that jira finds its token without JIRA_API_TOKEN, which the plist leaves out( |\$)"  oneline check daily
 rm -f "$JIRA/exit"
 says "check fails a job with no Jira address, which the runner refuses" yes "^exit=1 (.* )?fail +links: set JIRA_BASE_URL to your Jira site's address, for ticket links( |\$)"  oneline runenv -u JIRA_BASE_URL CLAUDE_BIN="$AUTH/claude" TODO_COMMANDS_DIR="$WORK/readycmd" python3 "$SCHED" check daily
-says "check fails a command with no unattended section" yes "^exit=1 (.* )?fail +command: $FIX/commands/daily\.md has no Unattended mode section( |\$)"  oneline runenv CLAUDE_BIN="$AUTH/claude" python3 "$SCHED" check daily
+says "check fails a command with no unattended section" yes "^exit=1 (.* )?fail +command: $WORK/nosection/daily\.md has no Unattended mode section( |\$)"  oneline runenv CLAUDE_BIN="$AUTH/claude" TODO_COMMANDS_DIR="$WORK/nosection" python3 "$SCHED" check daily
 says "  ... asking claude only for its sign-in" yes '^auth status --json$'  cat "$AUTH/args"
 check daily >/dev/null
 says "  ... with launchd's environment, not this shell's" no '^STUB_ARGS='  cat "$AUTH/env"
