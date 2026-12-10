@@ -297,14 +297,16 @@ the job, from your environment or from an installed plist, and prints a line for
 | `command` | `$TODO_COMMANDS_DIR/<mode>.md` has an "Unattended mode" section |
 | `claude` | `CLAUDE_BIN` is found on the job's `PATH` |
 | `sign-in` | `claude auth status`, run with that environment, says it is signed in |
-| `jira` | `jira me`, run with that environment, exits 0; otherwise it warns, never fails |
+| `jira` | `jira me`, run with that environment, finds jira's config and a token; otherwise it warns, never fails |
 
 `sign-in` names the method (`claude.ai`, `oauth_token` for `CLAUDE_CODE_OAUTH_TOKEN`,
 `api_key` for `ANTHROPIC_API_KEY`) and when a claude.ai login ends. It warns when that is
 less than 7 days off, since the login can end up to 3 days before the date shown. `jira`
-asks Jira who is signed in, a read that changes nothing, and prints none of the answer. It
-only warns, since the gatherer carries on without Jira. When it warns, check by hand where
-`jira` reads its token (its config, `~/.netrc` or the keychain), then run `check` again.
+runs `jira me`, which reads jira's own config and contacts no server, and prints none
+of its answer. It shows that jira finds a token without `JIRA_API_TOKEN`, the one thing
+launchd changes, but not that Jira accepts the token. It only warns, since the gatherer
+carries on without Jira. When it warns, check by hand where `jira` reads its token (its
+config, `~/.netrc` or the keychain), then run `check` again.
 Check exits 1 when any line says `fail`.
 
 Install a job (from the checkout's root):

@@ -117,7 +117,8 @@ def jira(env):
     if not found:
         return "warn", "no jira on the job's PATH, so the gather's Jira lists will be empty"
     by_hand = "check by hand that jira finds its token without JIRA_API_TOKEN, which the plist leaves out"
-    # Nothing jira prints is kept: its answer names the account.
+    # `jira me` reads only jira's config and contacts no server. Nothing it prints is kept:
+    # its answer names the account.
     try:
         done = subprocess.run(
             [found, "me"],
@@ -129,7 +130,7 @@ def jira(env):
     if done.returncode != 0:
         return "warn", (f"jira me exited {done.returncode} with the job's environment, so the gather's Jira lists "
                         f"will be empty: {by_hand}")
-    return "ok", "jira me answers with the job's environment"
+    return "ok", "jira finds its config and a token with the job's environment"
 
 
 def runner(path):

@@ -496,7 +496,7 @@ check() { runenv CLAUDE_BIN="$AUTH/claude" TODO_COMMANDS_DIR="$WORK/readycmd" py
 oneline() { "$@" | paste -sd" " -; }
 signed claude.ai +30
 says "check passes a job that's ready to run" yes '(^| )ok +sign-in: claude\.ai login, ends [A-Z][a-z]{2} [0-9]{1,2} [A-Z][a-z]{2} [0-9:]{5}$'  check daily
-says "check says jira answers in the job's environment" yes '(^| )ok +jira: jira me answers with the job.s environment( |$)'  oneline check daily
+says "check says jira finds its config and a token in the job's environment" yes '(^| )ok +jira: jira finds its config and a token with the job.s environment( |$)'  oneline check daily
 rm -f "$JIRA/args"
 runenv JIRA_API_TOKEN=$fake_token CLAUDE_BIN="$AUTH/claude" TODO_COMMANDS_DIR="$WORK/readycmd" python3 "$SCHED" check daily >"$WORK/checked"
 says "  ... asking jira only who it is"       yes '^me$'  cat "$JIRA/args"
