@@ -293,7 +293,8 @@ rm -f "$STUB_ARGS"
 says "a missing vault fails in one line"      yes '^exit=1 daily: no vault at .*/nope$'  runenv VAULT="$WORK/nope" "$RUN" daily
 says "  ... before claude is called"          yes '^absent$'  sh -c '[ -e "$0" ] && echo present || echo absent' "$STUB_ARGS"
 
-export STUB_DO='cp "$FIX/draft-day.md" list.md && python3 "$TODO_PY" write "$PWD/list.md" >/dev/null' STUB_SAYS=$'Drafted the note.\nUNATTENDED: ok wrote the note and 6 items'
+LISTONLY='cp "$FIX/draft-day.md" list.md && python3 "$TODO_PY" write "$PWD/list.md" >/dev/null'
+export STUB_DO="$LISTONLY"' && mkdir -p "$(dirname "$TODO_NOTE")" && touch "$TODO_NOTE"' STUB_SAYS=$'Drafted the note.\nUNATTENDED: ok wrote the note and 6 items'
 export TODO_PY FIX
 fresh
 says "an ok line exits 0 with its summary"   yes '^exit=0 daily: wrote the note and 6 items$'  run daily
@@ -326,6 +327,23 @@ says "eod archives nothing, and its run gets no last list" yes '^absent 0$'  sh 
 run daily >/dev/null
 says "after /eod read Friday's list, daily finds no unread ticks" yes '^- last list: \{"date": "2026-12-04", "folder": ".*/todo/archive/2026-12-04", "unread_ticks": \[\]\}$'  cat "$STUB_ARGS"
 says "  ... and the proposals stay for its apply" yes '^2026-12-07 3$'  sj '"\(.date) \(.proposals | length)"'
+
+# A daily run that fails after the archive moved Friday's list, then its retry
+fresh
+runenv TODO_TODAY=2026-12-04 "$RUN" daily >/dev/null
+TODO_TODAY=2026-12-04 todo tick pr-12 >/dev/null
+runenv STUB_EXIT=3 "$RUN" daily >/dev/null
+run daily >/dev/null
+says "a retry after a failed daily still gets the ticks /eod never read" yes '^- last list: \{"date": "2026-12-04", "folder": ".*/todo/archive/2026-12-04", "unread_ticks": \["Review PR #12 for the parser fix"\]\}$'  cat "$STUB_ARGS"
+fresh
+runenv TODO_TODAY=2026-12-04 "$RUN" daily >/dev/null
+TODO_TODAY=2026-12-04 todo tick pr-12 >/dev/null
+rm -f "$VAULT/Daily Notes/2026/12-December/2026-12-07-Monday.md"
+says "daily ok with no note for today fails" yes "^exit=1 daily: said ok but there is no note at .*/2026-12-07-Monday\\.md\$"  runenv STUB_DO="$LISTONLY" "$RUN" daily
+run daily >/dev/null
+says "  ... and its retry still gets the ticks /eod never read" yes '^- last list: \{"date": "2026-12-04", "folder": ".*/todo/archive/2026-12-04", "unread_ticks": \["Review PR #12 for the parser fix"\]\}$'  cat "$STUB_ARGS"
+run daily >/dev/null
+says "  ... until a run succeeds"              yes '^- last list: \{"date": null, "folder": null, "unread_ticks": \[\]\}$'  cat "$STUB_ARGS"
 
 fresh; mkdir -p "$TODO_DIR"; echo "not a list" >"$TODO_DIR/today.md"; rm -f "$STUB_ARGS"
 says "a last list daily cannot archive fails in one line" yes '^exit=1 daily: cannot archive the last list: todo: .*/todo/today\.md has no todo header line$'  run daily

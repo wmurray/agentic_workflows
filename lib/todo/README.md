@@ -128,8 +128,10 @@ tags, as a row's does.
    `today.md` and sidecar to `archive/<day>/`, starts the sidecar on today with no ticks,
    and keeps the proposals. It prints the items ticked on that list, which `/eod` never
    read when it did not run (say the lid was shut), and the run adds them to "Yesterday,
-   I". After an `/eod` that wiped the list there are none. `archive` deletes folders dated
-   more than 13 days ago. Then `/daily --unattended` runs `apply`, which files each
+   I". After an `/eod` that wiped the list there are none. The runner keeps that report in
+   `run/daily-last-list.json` until a daily run succeeds, with today's list and note
+   written, so a retry after a failure still gets the ticks. `archive` deletes folders
+   dated more than 13 days ago. Then `/daily --unattended` runs `apply`, which files each
    clicked move and drops those proposals. Unclicked proposals stay and show again. It
    then writes the new list.
 2. Day: a display (such as [the page](#the-page)) shows `today.md` with the ticks from the

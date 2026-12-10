@@ -64,10 +64,18 @@ trap 'rm -f "$reply"' EXIT
 scratch="$TODO_DIR/run/$mode"
 mkdir -p "$scratch" && rm -f "$scratch"/* || fail "cannot clear $scratch"
 
-# Today's list replaces the last one, so keep that, with the ticks /eod never read.
+# Today's list replaces the last one, so keep that, with the ticks /eod never read. The
+# report stays in $kept until a daily run succeeds: after a failed run the archive has
+# moved the list, so a retry finds nothing new and reuses it.
 last=""
+kept="$TODO_DIR/run/daily-last-list.json"
 if [ "$mode" = daily ]; then
   last="$(python3 "$TODO_PY" archive 2>&1)" || fail "cannot archive the last list: $last"
+  if [ "$last" != '{"date": null, "folder": null, "unread_ticks": []}' ]; then
+    printf '%s\n' "$last" >"$kept" || fail "cannot keep the last list's report in $kept"
+  elif [ -s "$kept" ]; then
+    last="$(cat "$kept")"
+  fi
   last=$'\n'"- last list: $last"
 fi
 
@@ -143,7 +151,11 @@ esac
 if [ "$mode" = daily ] && [ "$(head -1 "$TODO_DIR/today.md" 2>/dev/null)" != "<!-- todo v1 date:$day -->" ]; then
   fail "said ok but today.md has no list for $day"
 fi
+if [ "$mode" = daily ] && [ ! -f "$TODO_NOTE" ]; then
+  fail "said ok but there is no note at $TODO_NOTE"
+fi
 if [ "$mode" = eod ] && [ -e "$TODO_DIR/today.md" ]; then
   fail "said ok but today.md is still there"
 fi
+[ "$mode" = daily ] && rm -f "$kept"
 report "${result#UNATTENDED: ok }"
