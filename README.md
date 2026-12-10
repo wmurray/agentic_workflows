@@ -140,6 +140,16 @@ points at it.
 
 See [`lib/review-toolkit/README.md`](lib/review-toolkit/README.md) for the guards and config.
 
+### `lib/todo/`
+
+The daily to-do list behind `/daily --unattended` and `/eod --unattended`. `todo.py` owns
+two local files: today's list and a sidecar of ticks and proposed backlog moves. Nothing is
+filed into the backlog until someone clicks a move. `run-unattended.sh` runs either
+command headless under `claude -p` with a tight allow list, for a schedule.
+`test/smoke.sh` runs it all with no network.
+
+See [`lib/todo/README.md`](lib/todo/README.md) for the file contract and the runner.
+
 ---
 
 ## Setup

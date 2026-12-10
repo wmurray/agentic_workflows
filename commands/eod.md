@@ -4,6 +4,39 @@ Update today's existing Obsidian daily note with anything completed since it was
 
 ---
 
+## Unattended mode
+
+Skip this section unless the arguments include `--unattended`.
+
+In this mode `run-unattended.sh` started the run and nobody is watching. Its system prompt gives this run's values: today's note, the gather command, backlog, scratch folder, `todo` (the path to `todo.py`), vault sync and push. Use them in place of the paths, dates and commands in the steps below. If the system prompt gives no such values, stop and reply `UNATTENDED: fail started without run-unattended.sh`.
+
+Only these tools work: Read on the vault and the scratch folder, Write and Edit in the scratch folder, and Bash for `todo`, the gather command and the vault sync. Run each Bash command exactly as given, one per call, with no pipes, `&&`, `cd` or redirects. Read files with the Read tool.
+
+The steps change like this:
+
+1. Pull first. If the vault sync is a path, run `<vault sync> pull`. On a conflict, carry on with the local copy and name the conflicted files in the result line.
+2. If today's note does not exist, reply `UNATTENDED: fail no note for today` and stop.
+3. Read what the note already records, as the steps say. Then read the to-do list: `<todo> show` prints it as JSON, with each item's `id`, `text` and `done`, and under `offers` the moves allowed today with their dates. Its `date` is null when there is no list.
+4. Run the gather command exactly as given. Skip the ICM recall: an unattended run has no MCP servers.
+5. Find the gaps as the steps say. For each unticked list item the evidence shows done, run `<todo> tick <id>`. Never untick an item.
+6. Skip the step that asks for anything else. Ask nothing, skip the stale-PR check, and never run `pr-bump.sh`.
+7. Write the whole updated note to `<scratch>/note.md`, then run `<todo> note-put "<scratch>/note.md" "<today's note>"`. Mark a plan checkbox `[x]` when its list item is ticked. note-put writes through a temp file and refuses a note that drops or changes a line already there, though ticking a checkbox is allowed. So add and tick, and keep every line you wrote. If it refuses, fix the draft and run it once more. If it refuses again, reply fail with its message.
+8. Skip the demotion questions and the Triage sweep, and write nothing to the backlog. When there is a list, propose one destination for each item that is still unticked and not in the Radar, in `<scratch>/moves.json`:
+
+   ```json
+   [{"id": "pr-12", "move": "tomorrow"},
+    {"id": "notes", "move": "warm", "next": "2026-12-14"},
+    {"id": "thread", "move": "ice", "reason": "waiting on the design review"}]
+   ```
+
+   Take each move from `offers`: it holds only the moves allowed today, with their dates already worked out, so never reckon a weekday yourself. Use `tomorrow` for work that is still a priority and `week` for work to finish by the end of this week. On the week's last working day `week` is not offered, so use `nextweek`. Never propose `today`, since the day is over. Use `warm` with a `next` date for ongoing work with no deadline, `ice` with a `reason` for work blocked on someone or something, and `drop` for work that no longer matters. `propose` refuses a move that today does not offer. Then run `<todo> propose "<scratch>/moves.json"`. Nothing is filed now: You pick in the to-do panel, and the next `/daily` files only what you picked.
+9. Then run `<todo> wipe` to clear the list. Skip propose when nothing is left unticked, and skip propose and wipe when `show` gave no list.
+10. Never push unless the system prompt says `push: yes`. Then run `<vault sync> push` at the end, unless today is Friday.
+
+The result line says what happened, like `UNATTENDED: ok updated 2026-12-10-Thursday, 5 of 9 done, 4 moves proposed`.
+
+---
+
 ## 1. Read today's note
 
 ```bash
