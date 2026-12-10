@@ -558,6 +558,7 @@ cat >"$AUTH/claude" <<'STUB'
 here="$(dirname "$0")"
 printf '%s\n' "$*" >>"$here/args"
 env >"$here/env"
+[ -e "$here/hang" ] && exec sleep 5
 cat "$here/status.json"
 exit "$(cat "$here/exit" 2>/dev/null || echo 0)"
 STUB
@@ -622,6 +623,12 @@ says "check passes a token sign-in, which has no end date to warn of" yes '^exit
 echo "keychain locked" >"$AUTH/status.json"; echo 3 >"$AUTH/exit"
 says "check fails when claude can't report its sign-in" yes '^exit=1 .*fail +sign-in: claude auth status exited 3: keychain locked( |$)'  oneline check daily
 rm -f "$AUTH/exit"
+says "  ... or gives no JSON, and prints none of what it gave" yes '^exit=1 .*fail +sign-in: claude auth status --json gave no JSON, so this claude may be too old to check( |$)'  oneline check daily
+says "  ... in one line, not a traceback"    no 'Traceback|keychain'  check daily
+touch "$AUTH/hang"
+says "  ... or gives no answer in time"       yes '^exit=1 .*fail +sign-in: claude auth status gave no answer in 1s( |$)'  oneline runenv CLAUDE_BIN="$AUTH/claude" TODO_COMMANDS_DIR="$WORK/readycmd" \
+  python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import schedule; schedule.TIMEOUT = 1; sys.exit(schedule.main(["check", "daily"]))' "$(dirname "$SCHED")"
+rm -f "$AUTH/hang"
 
 echo "serve: the page and its routes, every read and write through todo.py"
 SERVE_DIR="$WORK/serve"

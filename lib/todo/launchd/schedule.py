@@ -16,6 +16,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODES = ("daily", "eod")
+TIMEOUT = 60
 # What the runner, the commands and the gatherer read, copied when set, since launchd
 # reads no shell profile. Secrets such as JIRA_API_TOKEN are never copied.
 SETTINGS = [
@@ -89,14 +90,23 @@ def launchd_env(job):
 
 
 def sign_in(env):
-    done = subprocess.run(
-        [env["CLAUDE_BIN"], "auth", "status", "--json"],
-        env=env, cwd="/", stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
-    )
+    try:
+        done = subprocess.run(
+            [env["CLAUDE_BIN"], "auth", "status", "--json"],
+            env=env, cwd="/", stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=TIMEOUT,
+        )
+    except subprocess.TimeoutExpired:
+        return "fail", f"claude auth status gave no answer in {TIMEOUT}s"
     if done.returncode != 0:
         said = (done.stderr.strip() or done.stdout.strip()).splitlines() or [""]
         return "fail", f"claude auth status exited {done.returncode}: {said[0]}"
-    status = json.loads(done.stdout)
+    # What it printed may name the account, so none of it goes in the line.
+    try:
+        status = json.loads(done.stdout)
+        if not isinstance(status, dict):
+            raise ValueError
+    except ValueError:
+        return "fail", "claude auth status --json gave no JSON, so this claude may be too old to check"
     if not status.get("loggedIn"):
         return "fail", "not signed in, run claude and /login"
     method = status.get("authMethod")
@@ -123,10 +133,10 @@ def jira(env):
         done = subprocess.run(
             [found, "me"],
             env=env, cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            timeout=60,
+            timeout=TIMEOUT,
         )
     except subprocess.TimeoutExpired:
-        return "warn", f"jira me gave no answer in 60s with the job's environment: {by_hand}"
+        return "warn", f"jira me gave no answer in {TIMEOUT}s with the job's environment: {by_hand}"
     if done.returncode != 0:
         return "warn", (f"jira me exited {done.returncode} with the job's environment, so the gather's Jira lists "
                         f"will be empty: {by_hand}")

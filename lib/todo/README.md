@@ -314,7 +314,8 @@ the job, from your environment or from an installed plist, and prints a line for
 
 `sign-in` names the method (`claude.ai`, `oauth_token` for `CLAUDE_CODE_OAUTH_TOKEN`,
 `api_key` for `ANTHROPIC_API_KEY`) and when a claude.ai login ends. It warns when that is
-less than 7 days off, since the login can end up to 3 days before the date shown. `jira`
+less than 7 days off, since the login can end up to 3 days before the date shown. It
+fails when `claude auth status` gives no answer in 60 seconds or no JSON. `jira`
 runs `jira me`, which reads jira's own config and contacts no server, and prints none
 of its answer. It shows that jira finds a token without `JIRA_API_TOKEN`, the one thing
 launchd changes, but not that Jira accepts the token. It only warns, since the gatherer
