@@ -201,6 +201,31 @@ says "with TODO_WRITE_ROOT set, a backlog outside it is refused" yes '^todo: wil
 says "a missing backlog is refused in one line" yes '^todo: No such file or directory: .*/nowhere\.md$'  todo apply --backlog "$WORK/nowhere.md"
 says "an unknown choose flag is refused"       yes '^todo: usage: choose ID MOVE \[--next YYYY-MM-DD\] \[--reason TEXT\]$'  todo choose thread drop --why
 
+echo "archive: the next /daily keeps the last list, and the ticks /eod never read"
+fresh
+TODO_TODAY=2026-12-04 todo write "$FIX/draft-day.md" >/dev/null
+TODO_TODAY=2026-12-04 todo tick pr-12 >/dev/null
+printf '%s\n' "${moves/\"week\"/\"nextweek\"}" | TODO_TODAY=2026-12-04 todo propose
+todo archive >"$WORK/archived.json"
+says "a list from an earlier day moves to archive/<its day>" yes '^<!-- todo v1 date:2026-12-04 -->$'  head -1 "$TODO_DIR/archive/2026-12-04/today.md"
+says "the live state starts today with no ticks, and keeps the proposals the next apply files" yes '^2026-12-07 0 3$'  sj '"\(.date) \(.ticks | length) \(.proposals | length)"'
+says "  ... with its ticks as they were"          yes '^2026-12-04 pr-12$'  jq -r '"\(.date) \(.ticks | keys | join(" "))"' "$TODO_DIR/archive/2026-12-04/today.state.json"
+says "  ... and prints the ticks /eod never read, once each, with no estimate" yes '^\["Review PR #12 for the parser fix"\]$'  jq -c .unread_ticks "$WORK/archived.json"
+
+# eodran: the same Friday, read and wiped by /eod before the archive
+fresh
+TODO_TODAY=2026-12-04 todo write "$FIX/draft-day.md" >/dev/null
+TODO_TODAY=2026-12-04 todo tick pr-12 >/dev/null
+printf '%s\n' "${moves/\"week\"/\"nextweek\"}" | TODO_TODAY=2026-12-04 todo propose
+TODO_TODAY=2026-12-04 todo wipe
+todo archive >"$WORK/archived.json"
+says "after /eod read the list, the archive keeps its state and finds no unread ticks" yes '^2026-12-04 \[\] 3$'  sh -c 'jq -r "\"\(.date) \(.unread_ticks | tojson)\"" "$0" | tr "\n" " "; jq -r ".proposals | length" "$1"' "$WORK/archived.json" "$TODO_DIR/archive/2026-12-04/today.state.json"
+
+says "a second archive the same morning finds nothing to move" yes '^\{"date": null, "folder": null, "unread_ticks": \[\]\}$'  todo archive
+mkdir -p "$TODO_DIR/archive/2026-11-23" "$TODO_DIR/archive/2026-11-24" "$TODO_DIR/archive/keep-me"
+todo archive >/dev/null
+says "archive keeps today and the 13 days before it" yes '^2026-11-24 2026-12-04 keep-me$'  sh -c 'ls "$0" | tr "\n" " " | sed "s/ \$//"' "$TODO_DIR/archive"
+
 echo "note-put: the daily note is replaced whole, and never loses a line"
 note="$WORK/vault/2026-12-07.md"
 printf '# Monday\n\n## Plan\n- [ ] Review PR 12\n' > "$WORK/draft-note.md"
@@ -262,6 +287,29 @@ says "  ... and so does yesterday's list"     yes '^exit=1 daily: said ok but to
 run daily >/dev/null
 says "eod ok with the list still there fails" yes '^exit=1 eod: said ok but today.md is still there$'  runenv STUB_DO=true "$RUN" eod
 says "eod ok after a wipe exits 0"            yes '^exit=0 eod: wrote the note and 6 items$'  runenv STUB_DO='python3 "$TODO_PY" wipe' "$RUN" eod
+
+# Friday's list, then Monday's daily, in both orders: /eod never ran, or it read the list.
+fresh
+runenv TODO_TODAY=2026-12-04 "$RUN" daily >/dev/null
+TODO_TODAY=2026-12-04 todo tick pr-12 >/dev/null
+run daily >/dev/null
+says "daily moves a list /eod never read to the archive before claude writes today's" yes '^2026-12-04 2026-12-07$'  sh -c 'head -1 "$0/archive/2026-12-04/today.md" | cut -c19-28 | tr "\n" " "; head -1 "$0/today.md" | cut -c19-28' "$TODO_DIR"
+says "  ... and gives the run its unread ticks for Yesterday, I" yes '^- last list: \{"date": "2026-12-04", "folder": ".*/todo/archive/2026-12-04", "unread_ticks": \["Review PR #12 for the parser fix"\]\}$'  cat "$STUB_ARGS"
+
+fresh
+runenv TODO_TODAY=2026-12-04 "$RUN" daily >/dev/null
+TODO_TODAY=2026-12-04 todo tick pr-12 >/dev/null
+printf '%s\n' "${moves/\"week\"/\"nextweek\"}" | TODO_TODAY=2026-12-04 todo propose
+runenv TODO_TODAY=2026-12-04 STUB_DO='python3 "$TODO_PY" wipe' "$RUN" eod >/dev/null
+says "eod archives nothing, and its run gets no last list" yes '^absent 0$'  sh -c '[ -e "$0/archive" ] && printf "present " || printf "absent "; grep -c "^- last list:" "$1"' "$TODO_DIR" "$STUB_ARGS"
+run daily >/dev/null
+says "after /eod read Friday's list, daily finds no unread ticks" yes '^- last list: \{"date": "2026-12-04", "folder": ".*/todo/archive/2026-12-04", "unread_ticks": \[\]\}$'  cat "$STUB_ARGS"
+says "  ... and the proposals stay for its apply" yes '^2026-12-07 3$'  sj '"\(.date) \(.proposals | length)"'
+
+fresh; mkdir -p "$TODO_DIR"; echo "not a list" >"$TODO_DIR/today.md"; rm -f "$STUB_ARGS"
+says "a last list daily cannot archive fails in one line" yes '^exit=1 daily: cannot archive the last list: todo: .*/todo/today\.md has no todo header line$'  run daily
+says "  ... before claude is called"          yes '^absent$'  sh -c '[ -e "$0" ] && echo present || echo absent' "$STUB_ARGS"
+fresh
 
 # after(FLAG): the argument that follows FLAG in the stub's saved arguments
 after() { grep -A1 -x -- "$1" "$STUB_ARGS" | tail -1; }

@@ -10,7 +10,7 @@ Complete your daily Obsidian work journal note. Work through these steps precise
 
 Skip this section unless the arguments include `--unattended`.
 
-In this mode `run-unattended.sh` started the run and nobody is watching. Its system prompt gives this run's values: today's note, yesterday's note, display, links, created, the gather command, backlog, scratch folder, `todo` (the path to `todo.py`), vault sync and the Jira base URL. Use them in place of the paths, dates and commands in the steps below. If the system prompt gives no such values, stop and reply `UNATTENDED: fail started without run-unattended.sh`.
+In this mode `run-unattended.sh` started the run and nobody is watching. Its system prompt gives this run's values: today's note, yesterday's note, display, links, created, the gather command, backlog, scratch folder, `todo` (the path to `todo.py`), vault sync, the Jira base URL and the last list. Use them in place of the paths, dates and commands in the steps below. If the system prompt gives no such values, stop and reply `UNATTENDED: fail started without run-unattended.sh`.
 
 Only these tools work: Read on the vault and the scratch folder, Write and Edit in the scratch folder, Edit on the backlog, and Bash for `todo`, the gather command and the vault sync. Run each Bash command exactly as given, one per call, with no pipes, `&&`, `cd` or redirects. Read files with the Read tool.
 
@@ -21,7 +21,7 @@ The steps change like this:
 3. Read today's note and yesterday's note as the steps say. A new note is drafted in the scratch folder, never written to the vault directly.
 4. Before promoting from the backlog, file the moves you chose in the to-do panel: `<todo> apply --backlog "<backlog>"`. It prints `filed N of M proposed moves`. Then promote Scheduled and Recurring items as the backlog step says, with the Edit tool, keeping any `(due: YYYY-MM-DD)` or `(by: YYYY-MM-DD)` on the line. Do not offer Warm items: the list's Radar section takes their place.
 5. Run the gather command exactly as given. Skip the ICM recall: an unattended run has no MCP servers.
-6. Draft the sections as the steps say, but never run `pr-bump.sh`.
+6. Draft the sections as the steps say, but never run `pr-bump.sh`. The last list is what `todo archive` moved aside before this run. Its `unread_ticks` are items ticked done that no `/eod` read, because it did not run: add each to "🌜 Yesterday, I" as done, unless a bullet there already says it.
 7. Skip the step that presents the draft and asks for additions. Ask nothing.
 8. Write the whole note to `<scratch>/note.md`, then run `<todo> note-put "<scratch>/note.md" "<today's note>"`. It writes through a temp file and refuses a note that drops or changes a line already there, so fill only what is empty and keep every line you wrote. If it refuses, fix the draft and run it once more. If it refuses again, reply fail with its message.
 9. Write today's to-do list, as below, then end with the result line.

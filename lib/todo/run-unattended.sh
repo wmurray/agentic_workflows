@@ -64,6 +64,13 @@ trap 'rm -f "$reply"' EXIT
 scratch="$TODO_DIR/run/$mode"
 mkdir -p "$scratch" && rm -f "$scratch"/* || fail "cannot clear $scratch"
 
+# Today's list replaces the last one, so keep that, with the ticks /eod never read.
+last=""
+if [ "$mode" = daily ]; then
+  last="$(python3 "$TODO_PY" archive 2>&1)" || fail "cannot archive the last list: $last"
+  last=$'\n'"- last list: $last"
+fi
+
 # The run may do only these. dontAsk denies the rest without asking. A rule's leading
 # "/" plus an absolute path makes the "//" that marks a path from the filesystem root.
 rules=("Read(/$VAULT/**)" "Read(/$scratch/**)" "Edit(/$scratch/**)")
@@ -96,7 +103,7 @@ values="This is an unattended run of /$mode: nobody is watching, so never ask a 
 - gather: $GATHER --since \"${window[0]}\" --jira-days ${window[1]} --recent-days ${window[1]}
 - backlog: $BACKLOG_FILE; scratch: $scratch; todo: $TODO_PY
 - vault sync: $sync; push: $push
-- Jira base URL: $JIRA_BASE_URL, for \$JIRA_BASE_URL in the linking rule
+- Jira base URL: $JIRA_BASE_URL, for \$JIRA_BASE_URL in the linking rule$last
 
 End your reply with one line, and nothing after it:
 UNATTENDED: ok <one-line summary>

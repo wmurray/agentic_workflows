@@ -12,6 +12,7 @@ todo.py tick ID [--undo]       # record a tick
 todo.py propose [MOVES]        # /eod's proposed moves for unticked items (JSON, stdin or a file)
 todo.py choose ID MOVE [--next YYYY-MM-DD] [--reason TEXT]   # a click on a proposed move
 todo.py wipe                   # delete the list and its ticks; proposals stay
+todo.py archive                # move an earlier day's list and sidecar to archive/<day>/
 todo.py apply --backlog PATH   # file every clicked move into the backlog
 todo.py note-put SRC DEST      # replace a daily note atomically, never losing a line
 
@@ -26,13 +27,14 @@ Every command exits 0 on success. A refusal prints one line starting `todo:` and
 
 ## Files
 
-Two files under `$TODO_DIR` (default `~/.claude/todo`) are the interface. They are local:
-never commit or sync them.
+Two files under `$TODO_DIR` (default `~/.claude/todo`) are the interface, and `archive/`
+keeps earlier days' copies. They are local: never commit or sync them.
 
 | file | written by | holds |
 |---|---|---|
 | `today.md` | `write` | the list; deleted by `wipe` |
 | `today.state.json` | every other command | ticks and proposed moves, keyed by item id |
+| `archive/<day>/` | `archive` | an earlier day's `today.md` and sidecar, kept 14 days |
 
 `todo.py` is the only writer. Writes go through a temp file and a rename, and every sidecar
 write holds an exclusive lock on `today.state.json.lock`, so a click during a rewrite is not
@@ -122,9 +124,14 @@ tags, as a row's does.
 
 ## Lifecycle
 
-1. Morning: `/daily --unattended` runs `apply`, which files each clicked move and drops
-   those proposals. Unclicked proposals stay and show again. It then writes the new list.
-   On a new day `write` clears the previous day's ticks.
+1. Morning: before claude starts, the runner calls `archive`. It moves an earlier day's
+   `today.md` and sidecar to `archive/<day>/`, starts the sidecar on today with no ticks,
+   and keeps the proposals. It prints the items ticked on that list, which `/eod` never
+   read when it did not run (say the lid was shut), and the run adds them to "Yesterday,
+   I". After an `/eod` that wiped the list there are none. `archive` deletes folders dated
+   more than 13 days ago. Then `/daily --unattended` runs `apply`, which files each
+   clicked move and drops those proposals. Unclicked proposals stay and show again. It
+   then writes the new list.
 2. Day: a display (such as [the page](#the-page)) shows `today.md` with the ticks from the
    sidecar and calls `tick`. It shows the proposals with a button per move and calls
    `choose`.

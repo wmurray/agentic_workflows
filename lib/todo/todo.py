@@ -7,6 +7,8 @@ them, and only this script writes them:
   today.md            the list, rewritten by `write`
   today.state.json    ticks and proposed moves, keyed by item id
 
+`archive` keeps an earlier day's pair under archive/<day>/ for 14 days.
+
 See README.md next to this file for the grammar, the sidecar schema and the lifecycle.
 """
 
@@ -16,6 +18,7 @@ import fcntl
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 
@@ -520,6 +523,44 @@ def cmd_wipe(args):
     return 0
 
 
+def archive_dir():
+    return os.path.join(todo_dir(), "archive")
+
+
+def cmd_archive(args):
+    """Move an earlier day's list and sidecar to archive/<day>/ before /daily writes today's.
+
+    The sidecar starts on today with no ticks and keeps its proposals, so the next apply
+    still files them. Prints the items ticked on that list, which /eod never read if it
+    did not run.
+    """
+    report = {"date": None, "folder": None, "unread_ticks": []}
+    with locked_state() as state:
+        list_date, sections = read_list()
+        day = list_date or datetime.date.fromisoformat(state["date"])
+        if day < today():
+            folder = os.path.join(archive_dir(), day.isoformat())
+            os.makedirs(folder, exist_ok=True)
+            if list_date is not None:
+                os.replace(list_path(), os.path.join(folder, "today.md"))
+            atomic_write(os.path.join(folder, "today.state.json"), json.dumps(state, indent=2) + "\n")
+            ticked = {}
+            for name in SECTIONS:
+                for item in sections[name]:
+                    if item["id"] in state["ticks"]:
+                        ticked.setdefault(item["id"], TAG_RE.sub("", ESTIMATE_RE.sub("", item["text"])))
+            report = {"date": day.isoformat(), "folder": folder, "unread_ticks": list(ticked.values())}
+            state["date"] = today().isoformat()
+            state["ticks"] = {}
+    oldest = (today() - datetime.timedelta(days=13)).isoformat()
+    with contextlib.suppress(FileNotFoundError):
+        for name in os.listdir(archive_dir()):
+            if is_date(name) and name < oldest:
+                shutil.rmtree(os.path.join(archive_dir(), name))
+    print(json.dumps(report))
+    return 0
+
+
 # Which backlog heading each move files under, matched by a word in the heading.
 MOVE_SECTION = {"tomorrow": "Scheduled", "today": "Scheduled", "week": "Scheduled",
                 "nextweek": "Scheduled", "warm": "Warm", "ice": "On ice"}
@@ -613,6 +654,7 @@ COMMANDS = {
     "propose": cmd_propose,
     "choose": cmd_choose,
     "wipe": cmd_wipe,
+    "archive": cmd_archive,
     "apply": cmd_apply,
     "note-put": cmd_note_put,
 }
