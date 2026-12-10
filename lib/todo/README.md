@@ -224,6 +224,13 @@ never erase what someone wrote.
 `TODO_WRITE_ROOT`, when set, fences `note-put` and `apply` to one folder. The runner sets
 it to the vault, so a run with a temp vault cannot reach a real one.
 
+The runner also sets three tighter fences, since a run follows text it reads and its allow
+rule runs `todo.py` with any arguments. `TODO_SCRATCH` is the scratch folder: `write`,
+`propose` and `note-put` read a draft only from a file inside it, never stdin. `TODO_NOTE`
+is today's note, the only file `note-put` writes. `TODO_BACKLOG` is the backlog, the only
+file `apply` writes. So a run cannot copy a file from elsewhere into the vault, or write
+over another note.
+
 ## Running headless
 
 `run-unattended.sh daily|eod` runs the command file as a `claude -p` prompt with
@@ -344,6 +351,7 @@ run then archives the unread list and adds its ticks to "Yesterday, I" (see
 | `TODO_TODAY` | the system date | both; pins the day for tests |
 | `TODO_HOLIDAYS` | `$TODO_DIR/holidays.txt` | `todo.py`; missing means weekends only |
 | `TODO_WRITE_ROOT` | unset (runner: `$VAULT`) | `todo.py` |
+| `TODO_SCRATCH`, `TODO_NOTE`, `TODO_BACKLOG` | unset (runner: the run's scratch folder, today's note, the backlog) | `todo.py` |
 | `TODO_PORT` | `7341` | `serve.py`; `--port` overrides it, and `0` takes any free port |
 | `VAULT` | required | runner, `schedule.py` |
 | `JIRA_BASE_URL` | required | runner, for ticket links; `schedule.py` copies it |

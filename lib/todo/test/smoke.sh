@@ -243,6 +243,26 @@ printf '# Tuesday\n\n## Notes\n- Paired on the parser\n\n## Wins\n- Shipped the 
 says "empty template bullets may be filled in" yes '^exit=0$'  sh -c 'python3 "$0" note-put "$1" "$2" >/dev/null; echo "exit=$?"' "$TODO_PY" "$WORK/draft-note.md" "$note"
 says "with TODO_WRITE_ROOT set, a note outside it is refused" yes '^todo: will not write outside TODO_WRITE_ROOT: '  env TODO_WRITE_ROOT="$WORK/sandbox" python3 "$TODO_PY" note-put "$WORK/draft-note.md" "$note"
 
+echo "note-put, write and propose in a run: drafts only from the scratch folder, only to today's note"
+# inrun CMD...: todo.py with the fences an unattended run sets
+SCR="$WORK/scratch"; mkdir -p "$SCR"
+inrun() { env TODO_SCRATCH="$SCR" TODO_NOTE="$note" TODO_BACKLOG="$WORK/vault/backlog.md" TODO_WRITE_ROOT="$WORK/vault" python3 "$TODO_PY" "$@"; }
+echo "secret" >"$WORK/secret.txt"
+says "note-put refuses a draft outside the scratch folder" yes '^todo: will not read outside TODO_SCRATCH: .*/secret\.txt$'  inrun note-put "$WORK/secret.txt" "$note"
+cp "$note" "$SCR/note.md"; echo "- Paired on the parser" >>"$SCR/note.md"
+says "note-put refuses a note other than today's, inside the vault" yes '^todo: will write only TODO_NOTE, not .*/vault/other\.md$'  inrun note-put "$SCR/note.md" "$WORK/vault/other.md"
+says "  ... and writes nothing there"         yes '^absent$'  sh -c '[ -e "$0" ] && echo present || echo absent' "$WORK/vault/other.md"
+ln -s "$WORK/secret.txt" "$SCR/link.md"
+says "  ... and a link in the scratch folder to a file outside it" yes '^todo: will not read outside TODO_SCRATCH: .*/secret\.txt$'  inrun note-put "$SCR/link.md" "$note"
+inrun note-put "$SCR/note.md" "$note" >/dev/null
+says "a draft from the scratch folder to today's note is written" yes '^- Paired on the parser$'  tail -1 "$note"
+says "write refuses a draft outside the scratch folder" yes '^todo: will not read outside TODO_SCRATCH: .*/fixtures/draft-day\.md$'  inrun write "$FIX/draft-day.md"
+echo '[]' >"$WORK/moves.json"
+says "propose refuses moves outside the scratch folder" yes '^todo: will not read outside TODO_SCRATCH: .*/moves\.json$'  inrun propose "$WORK/moves.json"
+says "write refuses a draft on stdin, which a redirect could fill from any file" yes '^todo: will not read stdin with TODO_SCRATCH set, give a file inside it$'  inrun write <"$FIX/draft-day.md"
+cp "$FIX/backlog.md" "$WORK/vault/elsewhere.md"
+says "apply refuses a file other than the backlog, inside the vault" yes '^todo: will file moves only in TODO_BACKLOG, not .*/vault/elsewhere\.md$'  inrun apply --backlog "$WORK/vault/elsewhere.md"
+
 echo "run-unattended: one headless run, one line out, an exit code a schedule can read"
 RUN="$HERE/../run-unattended.sh"
 # runenv [VAR=value...] CMD...: print "exit=<code> <output>"; run MODE runs the runner.
@@ -257,6 +277,7 @@ cat >"$WORK/bin/claude" <<'STUB'
 printf '%s\n' "$@" >"$STUB_ARGS"
 pwd -P >"$STUB_ARGS.pwd"
 echo "${TODO_WRITE_ROOT:-unset} ${TODO_DIR:-unset}" >"$STUB_ARGS.env"
+echo "${TODO_SCRATCH:-unset}|${TODO_NOTE:-unset}|${TODO_BACKLOG:-unset}" >"$STUB_ARGS.fence"
 eval "${STUB_DO:-}"
 printf '%s\n' "${STUB_SAYS:-}"
 exit "${STUB_EXIT:-0}"
@@ -272,7 +293,7 @@ rm -f "$STUB_ARGS"
 says "a missing vault fails in one line"      yes '^exit=1 daily: no vault at .*/nope$'  runenv VAULT="$WORK/nope" "$RUN" daily
 says "  ... before claude is called"          yes '^absent$'  sh -c '[ -e "$0" ] && echo present || echo absent' "$STUB_ARGS"
 
-export STUB_DO='python3 "$TODO_PY" write "$FIX/draft-day.md" >/dev/null' STUB_SAYS=$'Drafted the note.\nUNATTENDED: ok wrote the note and 6 items'
+export STUB_DO='cp "$FIX/draft-day.md" list.md && python3 "$TODO_PY" write "$PWD/list.md" >/dev/null' STUB_SAYS=$'Drafted the note.\nUNATTENDED: ok wrote the note and 6 items'
 export TODO_PY FIX
 fresh
 says "an ok line exits 0 with its summary"   yes '^exit=0 daily: wrote the note and 6 items$'  run daily
@@ -367,6 +388,7 @@ run daily >/dev/null
 says "todo.py inside the run may write only in the vault" yes "^$WORK/vault/Work $TODO_DIR\$"  cat "$STUB_ARGS.env"
 runenv TODO_WRITE_ROOT="$WORK/vault/Work/Daily Notes" "$RUN" daily >/dev/null
 says "  ... or a narrower root the caller set" yes "^$WORK/vault/Work/Daily Notes "  cat "$STUB_ARGS.env"
+says "  ... reads drafts only from scratch, and writes only today's note and the backlog" yes "^$TODO_DIR/run/daily\|$WORK/vault/Work/Daily Notes/2026/12-December/2026-12-07-Monday\.md\|$WORK/vault/Work/Task Backlog\.md\$"  cat "$STUB_ARGS.fence"
 
 echo "run-unattended under a schedule: required vault, model, timeout, log rotation"
 says "VAULT unset fails in one line"          yes "^exit=1 daily: set VAULT to your vault's path\$"  runenv -u VAULT "$RUN" daily

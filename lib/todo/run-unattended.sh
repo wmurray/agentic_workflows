@@ -83,6 +83,9 @@ if [ "$mode" = eod ] && [ "${EOD_UNATTENDED_PUSH:-0}" = 1 ] && [ -x "$VAULT_SYNC
 fi
 
 note_of() { echo "$VAULT/Daily Notes/$(on "$1" +%Y/%m-%B/%Y-%m-%d-%A).md"; }
+# Inside the run, todo.py reads drafts only from scratch and writes only these two files.
+TODO_SCRATCH="$scratch" TODO_NOTE="$(note_of +0d)" TODO_BACKLOG="$BACKLOG_FILE"
+export TODO_SCRATCH TODO_NOTE TODO_BACKLOG
 if [ "$mode" = eod ]; then
   window=(today 1)
 elif [ "$(on +0d +%u)" = 1 ]; then

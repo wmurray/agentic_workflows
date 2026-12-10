@@ -49,13 +49,26 @@ def today():
     return datetime.date.fromisoformat(raw) if raw else datetime.date.today()
 
 
+def inside(path, root):
+    root = os.path.realpath(root)
+    return os.path.commonpath([os.path.realpath(path), root]) == root
+
+
 def writable(path):
     """Return path if this run may write it. TODO_WRITE_ROOT, when set, fences every write
     to vault files inside one folder, so a test run cannot reach a real vault."""
     root = os.environ.get("TODO_WRITE_ROOT")
-    real = os.path.realpath(path)
-    if root and os.path.commonpath([real, os.path.realpath(root)]) != os.path.realpath(root):
-        raise Refused(f"will not write outside TODO_WRITE_ROOT: {real}")
+    if root and not inside(path, root):
+        raise Refused(f"will not write outside TODO_WRITE_ROOT: {os.path.realpath(path)}")
+    return path
+
+
+def readable(path):
+    """Return path if this run may read it as a draft. An unattended run sets TODO_SCRATCH,
+    so a run steered by what it read cannot copy a file from elsewhere into the vault."""
+    scratch = os.environ.get("TODO_SCRATCH")
+    if scratch and not inside(path, scratch):
+        raise Refused(f"will not read outside TODO_SCRATCH: {os.path.realpath(path)}")
     return path
 
 
@@ -194,8 +207,10 @@ def read_input(args, usage):
     if len(args) > 1:
         raise Refused(f"usage: todo.py {usage}")
     if args:
-        with open(args[0]) as f:
+        with open(readable(args[0])) as f:
             return f.read()
+    if os.environ.get("TODO_SCRATCH"):
+        raise Refused("will not read stdin with TODO_SCRATCH set, give a file inside it")
     return sys.stdin.read()
 
 
@@ -597,6 +612,9 @@ def cmd_apply(args):
     if len(args) != 2 or args[0] != "--backlog":
         raise Refused("usage: apply --backlog PATH")
     path = writable(args[1])
+    backlog = os.environ.get("TODO_BACKLOG")
+    if backlog and os.path.realpath(path) != os.path.realpath(backlog):
+        raise Refused(f"will file moves only in TODO_BACKLOG, not {os.path.realpath(path)}")
     with locked_state() as state:
         chosen = [p for p in state["proposals"] if p["choice"]]
         with open(path) as f:
@@ -632,7 +650,10 @@ def cmd_note_put(args):
     """note-put SRC DEST: replace DEST with SRC in one atomic step, never losing a line."""
     if len(args) != 2:
         raise Refused("usage: note-put SRC DEST")
-    src, dest = args[0], writable(args[1])
+    src, dest = readable(args[0]), writable(args[1])
+    note = os.environ.get("TODO_NOTE")
+    if note and os.path.realpath(dest) != os.path.realpath(note):
+        raise Refused(f"will write only TODO_NOTE, not {os.path.realpath(dest)}")
     with open(src) as f:
         text = f.read()
     try:
