@@ -21,7 +21,7 @@ MODES = ("daily", "eod")
 SETTINGS = [
     "TODO_DIR", "TODO_MODEL", "TODO_TIMEOUT", "TODO_HOLIDAYS", "TODO_WRITE_ROOT",
     "TODO_GATHER", "TODO_COMMANDS_DIR", "BACKLOG_FILE", "VAULT_SYNC", "EOD_UNATTENDED_PUSH",
-    "SOURCE_DIR", "REPOS", "GH_TEAM", "GIT_AUTHOR", "JIRA_PROJECT", "JIRA_EMAIL",
+    "SOURCE_DIR", "REPOS", "GH_TEAM", "GIT_AUTHOR", "JIRA_PROJECT", "JIRA_EMAIL", "JIRA_BASE_URL",
 ]
 # Zero-padded, since the runner compares TODO_NOT_BEFORE with `date +%H:%M` as text.
 TIME_RE = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
@@ -118,6 +118,12 @@ def runner(path):
     return path
 
 
+def links(url):
+    if not url:
+        raise Refused("set JIRA_BASE_URL to your Jira site's address, for ticket links")
+    return url
+
+
 def command(env, mode):
     folder = env.get("TODO_COMMANDS_DIR") or os.path.join(env.get("HOME", ""), ".claude", "commands")
     path = os.path.join(folder, f"{mode}.md")
@@ -146,6 +152,7 @@ def cmd_check(target):
     results = [
         checked("runner", lambda: runner(job["ProgramArguments"][1])),
         checked("vault", lambda: vault(env.get("VAULT", ""))),
+        checked("links", lambda: links(env.get("JIRA_BASE_URL", ""))),
         checked("command", lambda: command(env, job["ProgramArguments"][2])),
         checked("claude", lambda: claude(env.get("CLAUDE_BIN") or "claude", env["PATH"])),
     ]

@@ -10,7 +10,7 @@ Complete your daily Obsidian work journal note. Work through these steps precise
 
 Skip this section unless the arguments include `--unattended`.
 
-In this mode `run-unattended.sh` started the run and nobody is watching. Its system prompt gives this run's values: today's note, yesterday's note, display, links, created, the gather command, backlog, scratch folder, `todo` (the path to `todo.py`) and vault sync. Use them in place of the paths, dates and commands in the steps below. If the system prompt gives no such values, stop and reply `UNATTENDED: fail started without run-unattended.sh`.
+In this mode `run-unattended.sh` started the run and nobody is watching. Its system prompt gives this run's values: today's note, yesterday's note, display, links, created, the gather command, backlog, scratch folder, `todo` (the path to `todo.py`), vault sync and the Jira base URL. Use them in place of the paths, dates and commands in the steps below. If the system prompt gives no such values, stop and reply `UNATTENDED: fail started without run-unattended.sh`.
 
 Only these tools work: Read on the vault and the scratch folder, Write and Edit in the scratch folder, Edit on the backlog, and Bash for `todo`, the gather command and the vault sync. Run each Bash command exactly as given, one per call, with no pipes, `&&`, `cd` or redirects. Read files with the Read tool.
 

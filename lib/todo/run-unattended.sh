@@ -40,6 +40,7 @@ fi
 VAULT="${VAULT:-}"
 case "$VAULT" in ""|*"<your-vault>"*) fail "set VAULT to your vault's path" ;; esac
 [ -d "$VAULT" ] || fail "no vault at $VAULT"
+[ -n "${JIRA_BASE_URL:-}" ] || fail "set JIRA_BASE_URL to your Jira site's address, for ticket links"
 
 here="$(cd "$(dirname "$0")" && pwd)"
 lib="$(cd "$here/.." && pwd)"
@@ -95,6 +96,7 @@ values="This is an unattended run of /$mode: nobody is watching, so never ask a 
 - gather: $GATHER --since \"${window[0]}\" --jira-days ${window[1]} --recent-days ${window[1]}
 - backlog: $BACKLOG_FILE; scratch: $scratch; todo: $TODO_PY
 - vault sync: $sync; push: $push
+- Jira base URL: $JIRA_BASE_URL, for \$JIRA_BASE_URL in the linking rule
 
 End your reply with one line, and nothing after it:
 UNATTENDED: ok <one-line summary>

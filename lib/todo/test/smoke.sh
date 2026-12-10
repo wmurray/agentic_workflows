@@ -241,6 +241,7 @@ export CLAUDE_BIN="$WORK/bin/claude" STUB_ARGS="$WORK/claude.args"
 export VAULT_ROOT="$WORK/vault" VAULT="$WORK/vault/Work"
 export BACKLOG_FILE="$VAULT/Task Backlog.md"
 export TODO_COMMANDS_DIR="$FIX/commands"
+export JIRA_BASE_URL="https://jira.example.com"
 cp "$FIX/backlog.md" "$BACKLOG_FILE"
 rm -f "$STUB_ARGS"
 says "a missing vault fails in one line"      yes '^exit=1 daily: no vault at .*/nope$'  runenv VAULT="$WORK/nope" "$RUN" daily
@@ -303,6 +304,7 @@ says "  ... the heading and links"            yes '^- display: Monday, December 
 says "  ... a Monday gathers back to Friday"  yes "^- gather: /.*/lib/workspace-context\.sh --since \"3 days ago\" --jira-days 3 --recent-days 3$"  cat "$STUB_ARGS"
 says "  ... the backlog, scratch and todo paths" yes "^- backlog: $WORK/vault/Work/Task Backlog\.md; scratch: $TODO_DIR/run/daily; todo: /.*/lib/todo/todo\.py$"  cat "$STUB_ARGS"
 says "  ... the vault pull and push"          yes "^- vault sync: $WORK/bin/vault-sync\.sh; push: no$"  cat "$STUB_ARGS"
+says "  ... the Jira address the linking rule names" yes '^- Jira base URL: https://jira\.example\.com, for \$JIRA_BASE_URL in the linking rule$'  cat "$STUB_ARGS"
 says "  ... and the result-line contract"     yes '^UNATTENDED: ok <one-line summary>$'  cat "$STUB_ARGS"
 runenv TODO_TODAY=2026-12-08 "$RUN" daily >/dev/null
 says "a Tuesday gathers two days"             yes 'gather: .* --since "2 days ago" --jira-days 2 --recent-days 2$'  cat "$STUB_ARGS"
@@ -322,6 +324,7 @@ echo "run-unattended under a schedule: required vault, model, timeout, log rotat
 says "VAULT unset fails in one line"          yes "^exit=1 daily: set VAULT to your vault's path\$"  runenv -u VAULT "$RUN" daily
 mkdir -p "$WORK/<your-vault>"
 says "  ... and so does the template's placeholder, even when it exists" yes "^exit=1 daily: set VAULT to your vault's path\$"  runenv VAULT="$WORK/<your-vault>" "$RUN" daily
+says "JIRA_BASE_URL unset fails in one line, since the run could link no ticket" yes "^exit=1 daily: set JIRA_BASE_URL to your Jira site's address, for ticket links\$"  runenv -u JIRA_BASE_URL "$RUN" daily
 runenv TODO_MODEL=a-model "$RUN" daily >/dev/null
 says "TODO_MODEL picks claude's model"        yes '^a-model$'  after --model
 run daily >/dev/null
@@ -398,6 +401,7 @@ has() { plutil -extract "EnvironmentVariables.$1" raw -o - "$JOB" >/dev/null 2>&
 render daily TODO_MODEL=a-model GH_TEAM=org/team
 says "render copies the settings it was given, as launchd won't read your shell profile" yes '^a-model$'  field EnvironmentVariables.TODO_MODEL
 says "  ... the gatherer's too"                yes '^org/team$'  field EnvironmentVariables.GH_TEAM
+says "  ... and the Jira address ticket links need" yes '^https://jira\.example\.com$'  field EnvironmentVariables.JIRA_BASE_URL
 fake_token=not-a-real-token
 render daily JIRA_API_TOKEN=$fake_token TODO_MODEL=
 says "  ... but no secrets"                   yes '^absent$'  has JIRA_API_TOKEN
@@ -429,6 +433,7 @@ check() { runenv CLAUDE_BIN="$AUTH/claude" TODO_COMMANDS_DIR="$WORK/readycmd" py
 oneline() { "$@" | paste -sd" " -; }
 signed claude.ai +30
 says "check passes a job that's ready to run" yes '(^| )ok +sign-in: claude\.ai login, ends [A-Z][a-z]{2} [0-9]{1,2} [A-Z][a-z]{2} [0-9:]{5}$'  check daily
+says "check fails a job with no Jira address, which the runner refuses" yes "^exit=1 (.* )?fail +links: set JIRA_BASE_URL to your Jira site's address, for ticket links( |\$)"  oneline runenv -u JIRA_BASE_URL CLAUDE_BIN="$AUTH/claude" TODO_COMMANDS_DIR="$WORK/readycmd" python3 "$SCHED" check daily
 says "check fails a command with no unattended section" yes "^exit=1 (.* )?fail +command: $FIX/commands/daily\.md has no Unattended mode section( |\$)"  oneline runenv CLAUDE_BIN="$AUTH/claude" python3 "$SCHED" check daily
 says "  ... asking claude only for its sign-in" yes '^auth status --json$'  cat "$AUTH/args"
 check daily >/dev/null

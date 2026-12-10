@@ -243,11 +243,12 @@ Each run appends claude's full reply and one timestamped outcome line to
 A run deletes the logs dated more than 13 days before its own, which keeps 14 days.
 
 `VAULT` is required: unset, or still the template's `<your-vault>` placeholder, the run
-fails before it starts claude. `TODO_TIMEOUT` (whole seconds, default 1200) stops claude
-and every command it started, and the run fails. A TERM, INT or HUP sent to the runner
-stops them the same way. `TODO_MODEL`, when set, goes to claude as `--model`; unset,
-claude picks. `TODO_NOT_BEFORE=HH:MM` makes a run that starts earlier in the day exit 0
-and do nothing (see Scheduling).
+fails before it starts claude. So is `JIRA_BASE_URL`, the address ticket links start
+with. `TODO_TIMEOUT` (whole seconds, default 1200) stops claude and every command it
+started, and the run fails. A TERM, INT or HUP sent to the runner stops them the same
+way. `TODO_MODEL`, when set, goes to claude as `--model`; unset, claude picks.
+`TODO_NOT_BEFORE=HH:MM` makes a run that starts earlier in the day exit 0 and do nothing
+(see Scheduling).
 
 The run signs in the way claude finds: a claude.ai login in the login keychain,
 `CLAUDE_CODE_OAUTH_TOKEN`, or `ANTHROPIC_API_KEY`. A claude.ai login ends on a date
@@ -272,8 +273,8 @@ checks them. It never installs, loads or starts a job.
 - the time, from `TODO_DAILY_AT` or `TODO_EOD_AT` (`HH:MM`); the eod plist's
   `TODO_NOT_BEFORE` follows it
 - each setting from the Config table, and each of the gatherer's (`SOURCE_DIR`, `REPOS`,
-  `GH_TEAM`, `GIT_AUTHOR`, `JIRA_PROJECT`, `JIRA_EMAIL`), that is set, since launchd reads
-  no shell profile
+  `GH_TEAM`, `GIT_AUTHOR`, `JIRA_PROJECT`, `JIRA_EMAIL`), and `JIRA_BASE_URL`, that is
+  set, since launchd reads no shell profile
 
 It copies no secret. Without `JIRA_API_TOKEN` the gatherer's Jira lists come back empty,
 unless the `jira` CLI gets its token another way.
@@ -285,6 +286,7 @@ the job, from your environment or from an installed plist, and prints a line for
 |---|---|
 | `runner` | the script the plist runs exists |
 | `vault` | `VAULT` is a folder |
+| `links` | `JIRA_BASE_URL` is set |
 | `command` | `$TODO_COMMANDS_DIR/<mode>.md` has an "Unattended mode" section |
 | `claude` | `CLAUDE_BIN` is found on the job's `PATH` |
 | `sign-in` | `claude auth status`, run with that environment, says it is signed in |
@@ -330,6 +332,7 @@ yourself first. The runner writes its own log, so the plists set no `StandardOut
 | `TODO_WRITE_ROOT` | unset (runner: `$VAULT`) | `todo.py` |
 | `TODO_PORT` | `7341` | `serve.py`; `--port` overrides it, and `0` takes any free port |
 | `VAULT` | required | runner, `schedule.py` |
+| `JIRA_BASE_URL` | required | runner, for ticket links; `schedule.py` copies it |
 | `BACKLOG_FILE` | `$VAULT/Areas/Engineering Process/Task Backlog.md` | runner |
 | `TODO_GATHER` | `../workspace-context.sh` | runner |
 | `VAULT_SYNC` | `../vault-sync.sh`; the pull and push are skipped when it is missing | runner |
