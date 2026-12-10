@@ -255,8 +255,12 @@ printf '# Monday\n\n## Plan\n- [ ] Review PR 12\n- [ ] Rebase the parser branch\
 says "a draft that drops a line of the note is refused" yes '^todo: the new note drops a line already there: - Call the vendor at 3$'  todo note-put "$WORK/draft-note.md" "$note"
 says "  ... and the note is unchanged"         yes '^- Call the vendor at 3$'  cat "$note"
 printf '# Monday\n\n## Plan\n- [x] Review PR 12\n- Call the vendor at 3\n' > "$WORK/draft-note.md"
+chmod 640 "$note"
 todo note-put "$WORK/draft-note.md" "$note" >/dev/null
 says "ticking a box in the note is allowed"    yes '^- \[x\] Review PR 12$'  cat "$note"
+says "  ... and the note keeps its mode"       yes '^640$'  stat -f %Lp "$note"
+(umask 022; todo note-put "$WORK/draft-note.md" "$WORK/vault/new-note.md" >/dev/null)
+says "a new note gets the mode the umask gives" yes '^644$'  stat -f %Lp "$WORK/vault/new-note.md"
 printf '# Tuesday\n\n## Notes\n-\n\n## Wins\n- [ ] \n' > "$note"
 printf '# Tuesday\n\n## Notes\n- Paired on the parser\n\n## Wins\n- Shipped the fix\n' > "$WORK/draft-note.md"
 says "empty template bullets may be filled in" yes '^exit=0$'  sh -c 'python3 "$0" note-put "$1" "$2" >/dev/null; echo "exit=$?"' "$TODO_PY" "$WORK/draft-note.md" "$note"
