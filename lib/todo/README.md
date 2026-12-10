@@ -283,8 +283,8 @@ checks them. It never installs, loads or starts a job.
   `GH_TEAM`, `GIT_AUTHOR`, `JIRA_PROJECT`, `JIRA_EMAIL`), and `JIRA_BASE_URL`, that is
   set, since launchd reads no shell profile
 
-It copies no secret. Without `JIRA_API_TOKEN` the gatherer's Jira lists come back empty,
-unless the `jira` CLI gets its token another way.
+It copies no secret, `JIRA_API_TOKEN` included, so the gatherer's Jira lists come back
+empty unless the `jira` CLI finds its token another way. `check`'s `jira` line tests that.
 
 `schedule.py check daily|eod|PLIST` runs no job. It builds the environment launchd gives
 the job, from your environment or from an installed plist, and prints a line for each of:
@@ -297,11 +297,15 @@ the job, from your environment or from an installed plist, and prints a line for
 | `command` | `$TODO_COMMANDS_DIR/<mode>.md` has an "Unattended mode" section |
 | `claude` | `CLAUDE_BIN` is found on the job's `PATH` |
 | `sign-in` | `claude auth status`, run with that environment, says it is signed in |
+| `jira` | `jira me`, run with that environment, exits 0; otherwise it warns, never fails |
 
 `sign-in` names the method (`claude.ai`, `oauth_token` for `CLAUDE_CODE_OAUTH_TOKEN`,
 `api_key` for `ANTHROPIC_API_KEY`) and when a claude.ai login ends. It warns when that is
-less than 7 days off, since the login can end up to 3 days before the date shown. Check
-exits 1 when any line says `fail`.
+less than 7 days off, since the login can end up to 3 days before the date shown. `jira`
+asks Jira who is signed in, a read that changes nothing, and prints none of the answer. It
+only warns, since the gatherer carries on without Jira. When it warns, check by hand where
+`jira` reads its token (its config, `~/.netrc` or the keychain), then run `check` again.
+Check exits 1 when any line says `fail`.
 
 Install a job (from the checkout's root):
 
@@ -325,9 +329,10 @@ run now; an eod run started before its time skips.
 The jobs load only in a logged-in session (`LimitLoadToSessionType` `Aqua`), where the
 login keychain is open. launchd starts a job missed while the Mac slept once it wakes,
 and skips one missed while the Mac was off. The eod plist's `TODO_NOT_BEFORE` stops an eod
-run that launchd starts the next morning from wiping that morning's list. The day's ticks
-are then not recorded, since the next daily run replaces the list, unless you run `/eod`
-yourself first. The runner writes its own log, so the plists set no `StandardOutPath`.
+run that launchd starts the next morning from wiping that morning's list. The next daily
+run then archives the unread list and adds its ticks to "Yesterday, I" (see
+[Lifecycle](#lifecycle)). The runner writes its own log, so the plists set no
+`StandardOutPath`.
 
 ## Config
 
@@ -355,5 +360,6 @@ yourself first. The runner writes its own log, so the plists set no `StandardOut
 ## Tests
 
 `test/smoke.sh` runs every command against temp folders and fixtures, the runner and
-`schedule.py` against stub `claude`s, and the page server's routes against a server it starts on a free port and
-stops. It needs no network beyond 127.0.0.1 and no credentials.
+`schedule.py` against stub `claude`s and a stub `jira`, and the page server's routes
+against a server it starts on a free port and stops. It needs no network beyond 127.0.0.1
+and no credentials.

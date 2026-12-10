@@ -112,6 +112,26 @@ def sign_in(env):
     return "ok", f"{method} login, ends {when}"
 
 
+def jira(env):
+    found = shutil.which("jira", path=env["PATH"])
+    if not found:
+        return "warn", "no jira on the job's PATH, so the gather's Jira lists will be empty"
+    by_hand = "check by hand that jira finds its token without JIRA_API_TOKEN, which the plist leaves out"
+    # Nothing jira prints is kept: its answer names the account.
+    try:
+        done = subprocess.run(
+            [found, "me"],
+            env=env, cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=60,
+        )
+    except subprocess.TimeoutExpired:
+        return "warn", f"jira me gave no answer in 60s with the job's environment: {by_hand}"
+    if done.returncode != 0:
+        return "warn", (f"jira me exited {done.returncode} with the job's environment, so the gather's Jira lists "
+                        f"will be empty: {by_hand}")
+    return "ok", "jira me answers with the job's environment"
+
+
 def runner(path):
     if not os.path.isfile(path):
         raise Refused(f"no runner at {path}")
@@ -160,6 +180,8 @@ def cmd_check(target):
         env["CLAUDE_BIN"] = results[-1][2]
         level, detail = sign_in(env)
         results.append((level, "sign-in", detail))
+    level, detail = jira(env)
+    results.append((level, "jira", detail))
     for level, what, detail in results:
         print(f"{level:<5} {what}: {detail}")
     return 1 if any(level == "fail" for level, _, _ in results) else 0

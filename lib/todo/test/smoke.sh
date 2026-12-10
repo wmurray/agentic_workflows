@@ -474,6 +474,21 @@ STUB
 chmod +x "$AUTH/claude"
 # signed METHOD DAYS: a status signed in with METHOD whose sign-in ends DAYS from now
 signed() { printf '{"loggedIn": true, "authMethod": "%s", "apiProvider": "firstParty", "loginExpiresAt": "%s", "email": "someone@example.com"}' "$1" "$(date -u -v"$2"d +%Y-%m-%dT%H:%M:%S.000Z)" >"$AUTH/status.json"; }
+# A jira that answers from said, said.err and exit beside it, first on PATH from here on
+# so no check reaches the real one. It keeps its arguments and environment.
+JIRA="$WORK/jirabin"; mkdir -p "$JIRA"
+cat >"$JIRA/jira" <<'STUB'
+#!/bin/sh
+here="$(dirname "$0")"
+printf '%s\n' "$*" >>"$here/args"
+env >"$here/env"
+cat "$here/said"; cat "$here/said.err" >&2
+exit "$(cat "$here/exit" 2>/dev/null || echo 0)"
+STUB
+chmod +x "$JIRA/jira"
+printf '%s\n' "someone@example.com" >"$JIRA/said"
+printf 'token %s\n' "$fake_token" >"$JIRA/said.err"
+export PATH="$JIRA:$PATH"
 # Commands with the section an unattended run follows; the fixtures have none.
 mkdir -p "$WORK/readycmd"; for m in daily eod; do printf '# %s\n\n## Unattended mode\n' "$m" >"$WORK/readycmd/$m.md"; done
 check() { runenv CLAUDE_BIN="$AUTH/claude" TODO_COMMANDS_DIR="$WORK/readycmd" python3 "$SCHED" check "$@"; }
@@ -481,6 +496,15 @@ check() { runenv CLAUDE_BIN="$AUTH/claude" TODO_COMMANDS_DIR="$WORK/readycmd" py
 oneline() { "$@" | paste -sd" " -; }
 signed claude.ai +30
 says "check passes a job that's ready to run" yes '(^| )ok +sign-in: claude\.ai login, ends [A-Z][a-z]{2} [0-9]{1,2} [A-Z][a-z]{2} [0-9:]{5}$'  check daily
+says "check says jira answers in the job's environment" yes '(^| )ok +jira: jira me answers with the job.s environment( |$)'  oneline check daily
+rm -f "$JIRA/args"
+runenv JIRA_API_TOKEN=$fake_token CLAUDE_BIN="$AUTH/claude" TODO_COMMANDS_DIR="$WORK/readycmd" python3 "$SCHED" check daily >"$WORK/checked"
+says "  ... asking jira only who it is"       yes '^me$'  cat "$JIRA/args"
+says "  ... with launchd's environment, so no token from this shell" no '^JIRA_API_TOKEN'  cat "$JIRA/env"
+says "  ... and printing nothing jira said, such as an email or a token" no "someone@example\.com|$fake_token"  cat "$WORK/checked"
+echo 1 >"$JIRA/exit"
+says "check warns, and passes, when jira can't sign in with the job's environment" yes "^exit=0 (.* )?warn +jira: jira me exited 1 with the job's environment, so the gather's Jira lists will be empty: check by hand that jira finds its token without JIRA_API_TOKEN, which the plist leaves out( |\$)"  oneline check daily
+rm -f "$JIRA/exit"
 says "check fails a job with no Jira address, which the runner refuses" yes "^exit=1 (.* )?fail +links: set JIRA_BASE_URL to your Jira site's address, for ticket links( |\$)"  oneline runenv -u JIRA_BASE_URL CLAUDE_BIN="$AUTH/claude" TODO_COMMANDS_DIR="$WORK/readycmd" python3 "$SCHED" check daily
 says "check fails a command with no unattended section" yes "^exit=1 (.* )?fail +command: $FIX/commands/daily\.md has no Unattended mode section( |\$)"  oneline runenv CLAUDE_BIN="$AUTH/claude" python3 "$SCHED" check daily
 says "  ... asking claude only for its sign-in" yes '^auth status --json$'  cat "$AUTH/args"
@@ -496,16 +520,17 @@ says "  ... and fails the template as it stands, on its vault" yes "^exit=1 (.* 
 says "  ... and its runner"                  yes ' ?fail +runner: no runner at /path/to/agentic_workflows/lib/todo/run-unattended\.sh( |$)'  oneline runenv python3 "$SCHED" check "$TEMPLATE"
 says "  ... and its claude"                  yes ' fail +claude: no claude at /path/to/claude, set CLAUDE_BIN to its path( |$)'  oneline runenv python3 "$SCHED" check "$TEMPLATE"
 says "  ... without running a claude"         yes '^absent$'  sh -c '[ -e "$0" ] && echo present || echo absent' "$AUTH/args"
+says "  ... and warns that its PATH has no jira, so the gather has no Jira lists" yes ' warn +jira: no jira on the job.s PATH, so the gather.s Jira lists will be empty( |$)'  oneline runenv python3 "$SCHED" check "$TEMPLATE"
 printf '{"loggedIn": false, "authMethod": "none", "apiProvider": "firstParty"}' >"$AUTH/status.json"
-says "check fails a job claude can't sign in for" yes "^exit=1 .*fail +sign-in: not signed in, run claude and /login\$"  oneline check daily
+says "check fails a job claude can't sign in for" yes "^exit=1 .*fail +sign-in: not signed in, run claude and /login( |\$)"  oneline check daily
 signed claude.ai -1
-says "  ... or one whose sign-in has ended"    yes '^exit=1 .*fail +sign-in: claude\.ai login ended [A-Z][a-z]{2} [0-9]{1,2} [A-Z][a-z]{2} [0-9:]{5}, run claude and /login$'  oneline check daily
+says "  ... or one whose sign-in has ended"    yes '^exit=1 .*fail +sign-in: claude\.ai login ended [A-Z][a-z]{2} [0-9]{1,2} [A-Z][a-z]{2} [0-9:]{5}, run claude and /login( |$)'  oneline check daily
 signed claude.ai +2
-says "check warns of a sign-in that ends within the week" yes '^exit=0 (.* )?warn +sign-in: claude\.ai login ends [A-Z][a-z]{2} [0-9]{1,2} [A-Z][a-z]{2} [0-9:]{5} or up to 3 days sooner, run claude and /login before then$'  oneline check daily
+says "check warns of a sign-in that ends within the week" yes '^exit=0 (.* )?warn +sign-in: claude\.ai login ends [A-Z][a-z]{2} [0-9]{1,2} [A-Z][a-z]{2} [0-9:]{5} or up to 3 days sooner, run claude and /login before then( |$)'  oneline check daily
 printf '{"loggedIn": true, "authMethod": "oauth_token", "apiProvider": "firstParty", "loginExpiresAt": null}' >"$AUTH/status.json"
-says "check passes a token sign-in, which has no end date to warn of" yes '^exit=0 (.* )?ok +sign-in: oauth_token, no end date given$'  oneline check daily
+says "check passes a token sign-in, which has no end date to warn of" yes '^exit=0 (.* )?ok +sign-in: oauth_token, no end date given( |$)'  oneline check daily
 echo "keychain locked" >"$AUTH/status.json"; echo 3 >"$AUTH/exit"
-says "check fails when claude can't report its sign-in" yes '^exit=1 .*fail +sign-in: claude auth status exited 3: keychain locked$'  oneline check daily
+says "check fails when claude can't report its sign-in" yes '^exit=1 .*fail +sign-in: claude auth status exited 3: keychain locked( |$)'  oneline check daily
 rm -f "$AUTH/exit"
 
 echo "serve: the page and its routes, every read and write through todo.py"
