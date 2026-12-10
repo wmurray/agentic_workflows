@@ -345,7 +345,7 @@ def cmd_tick(args):
     rest = [a for a in args if a != "--undo"]
     if len(rest) != 1:
         raise Refused("usage: tick ID [--undo]")
-    (item_id,) = rest
+    item_id = rest[0].lower()
     with locked_state() as state:
         if undo:
             state["ticks"].pop(item_id, None)
@@ -456,11 +456,15 @@ def read_moves(args):
     text = read_input(args, "propose [MOVES]")
     try:
         moves = json.loads(text)
-        if not isinstance(moves, list) or not all(isinstance(m, dict) and "id" in m and "move" in m for m in moves):
+        if not isinstance(moves, list) or not all(
+            isinstance(m, dict) and isinstance(m.get("id"), str) and isinstance(m.get("move"), str)
+            and all(isinstance(m.get(k), (str, type(None))) for k in ("next", "reason"))
+            for m in moves
+        ):
             raise ValueError
     except ValueError:
         raise Refused("moves must be a JSON list of {id, move, next?, reason?}")
-    return {m["id"]: m for m in moves}
+    return {m["id"].lower(): dict(m, id=m["id"].lower()) for m in moves}
 
 
 def check_fields(item_id, move, next_date, reason):
@@ -525,7 +529,7 @@ def cmd_choose(args):
     flags = dict(zip(rest[::2], rest[1::2]))
     if len(args) < 2 or len(rest) % 2 or not set(flags) <= {"--next", "--reason"}:
         raise Refused("usage: choose ID MOVE [--next YYYY-MM-DD] [--reason TEXT]")
-    item_id, move = args[0], args[1]
+    item_id, move = args[0].lower(), args[1]
     with locked_state() as state:
         proposal = next((p for p in state["proposals"] if p["id"] == item_id), None)
         if proposal is None:

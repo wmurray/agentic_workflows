@@ -80,8 +80,9 @@ todo tick pr-12 >/dev/null
 says "a tick counts toward done"               yes '^1 of 5$'  view '"\(.done) of \(.total)"'
 says "  ... and marks it done in every section" yes '^\[true,true,true\]$'  view '[.sections[].items[] | select(.id=="pr-12") | .done]'
 says "ticking an id not on the list is refused" yes '^todo: no item "nope" on the list$'  todo tick nope
-todo tick thread >/dev/null
-todo tick thread --undo >/dev/null
+todo tick THREAD >/dev/null
+says "an id in capitals ticks the same item"   yes '^2 of 5$'  view '"\(.done) of \(.total)"'
+todo tick Thread --undo >/dev/null
 says "an undone tick no longer counts"         yes '^1 of 5$'  view '"\(.done) of \(.total)"'
 
 echo "offers: the move buttons for the day the panel is viewed"
@@ -157,6 +158,10 @@ says "ice with no reason is refused"         yes '^exit=1 todo: "notes" moves to
 propose "$moves" >/dev/null
 says "proposing again replaces, never duplicates" yes '^3$'  view '.proposals | length'
 says "a broken payload is refused in one line" yes '^exit=1 todo: moves must be a JSON list of \{id, move, next\?, reason\?\}$'  propose '{"id":"notes"'
+says "  ... and so is an id that is not a string" yes '^exit=1 todo: moves must be a JSON list of \{id, move, next\?, reason\?\}$'  propose '[{"id":["notes"],"move":"drop"},{"id":"thread","move":"drop"},{"id":"bisect","move":"drop"}]'
+says "  ... or a reason that is not a string"  yes '^exit=1 todo: moves must be a JSON list of \{id, move, next\?, reason\?\}$'  propose '[{"id":"notes","move":"ice","reason":["x"]},{"id":"thread","move":"drop"},{"id":"bisect","move":"drop"}]'
+propose '[{"id":"NOTES","move":"drop"},{"id":"thread","move":"drop"},{"id":"bisect","move":"drop"}]' >/dev/null
+says "an id in capitals proposes for the same item" yes '^notes:drop$'  view '.proposals[] | select(.id=="notes") | "\(.id):\(.move)"'
 printf '%s\n' '[{"id":"notes","move":"drop"},{"id":"thread","move":"week"},{"id":"bisect","move":"warm","next":"2026-12-14"}]' >"$WORK/moves.json"
 todo propose "$WORK/moves.json" </dev/null >/dev/null 2>&1
 says "the moves may be a file path instead of stdin" yes '^notes:drop$'  view '.proposals[] | select(.id=="notes") | "\(.id):\(.move)"'
@@ -164,7 +169,7 @@ propose "$moves" >/dev/null
 
 echo "choose: a click records the decision the next /daily applies"
 choice() { view ".proposals[] | select(.id==\"$1\") | .choice | \"\(.move) \(.date) \(.by)\""; }
-todo choose notes week >/dev/null
+todo choose NOTES week >/dev/null
 says "a click stores the chosen move with its dates" yes '^week 2026-12-08 2026-12-11$'  choice notes
 says "  ... and show labels the choice"           yes '^This week \(by Fri 12-11\)$'  view '.proposals[] | select(.id=="notes") | .choice.label'
 todo choose bisect warm >/dev/null
