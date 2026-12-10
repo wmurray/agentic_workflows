@@ -98,15 +98,22 @@ def empty_state(date):
 
 
 @contextlib.contextmanager
+def locked():
+    """Hold todo.py's exclusive lock, so writers take turns."""
+    os.makedirs(todo_dir(), exist_ok=True)
+    with open(state_path() + ".lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+@contextlib.contextmanager
 def locked_state():
-    """Yield the sidecar as a dict under an exclusive lock, then save it atomically.
+    """Yield the sidecar as a dict under the lock, then save it atomically.
 
     Every writer (the list writer, a display's tick, /eod's proposals) goes through here,
     so a click landing during a rewrite cannot be lost.
     """
-    os.makedirs(todo_dir(), exist_ok=True)
-    with open(state_path() + ".lock", "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with locked():
         try:
             with open(state_path()) as f:
                 state = json.load(f)
@@ -671,14 +678,15 @@ def cmd_note_put(args):
         raise Refused(f"will write only TODO_NOTE, not {os.path.realpath(dest)}")
     with open(src) as f:
         text = f.read()
-    try:
-        with open(dest) as f:
-            lost = lost_line(f.read(), text)
-    except FileNotFoundError:
-        lost = None
-    if lost is not None:
-        raise Refused(f"the new note drops a line already there: {lost}")
-    atomic_write(dest, text)
+    with locked():
+        try:
+            with open(dest) as f:
+                lost = lost_line(f.read(), text)
+        except FileNotFoundError:
+            lost = None
+        if lost is not None:
+            raise Refused(f"the new note drops a line already there: {lost}")
+        atomic_write(dest, text)
     print(dest)
     return 0
 

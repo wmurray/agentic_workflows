@@ -57,6 +57,32 @@ COMMANDS_DIR="${TODO_COMMANDS_DIR:-$HOME/.claude/commands}"
 TODO_WRITE_ROOT="${TODO_WRITE_ROOT:-$VAULT}"
 export TODO_DIR TODO_WRITE_ROOT
 
+# One run at a time: launchd starts every job it missed during sleep at the next wake, so
+# the daily and eod can start together. The kernel drops the lock when this shell exits.
+WAIT="${TODO_LOCK_WAIT:-60}"
+case "$WAIT" in ""|*[!0-9]*) fail "TODO_LOCK_WAIT must be whole seconds, got $WAIT" ;; esac
+mkdir -p "$TODO_DIR/run" && exec 9<>"$TODO_DIR/run/lock" || fail "cannot open $TODO_DIR/run/lock"
+holder="$(python3 -c '
+import fcntl, os, sys, time
+end = time.time() + int(sys.argv[1])
+while True:
+    try:
+        fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        break
+    except BlockingIOError:
+        if time.time() >= end:
+            print(os.pread(9, 16, 0).decode().strip())
+            sys.exit(3)
+        time.sleep(0.2)
+os.ftruncate(9, 0)
+os.pwrite(9, sys.argv[2].encode(), 0)
+' "$WAIT" "$mode")"
+case $? in
+  0) ;;
+  3) report "skipped, a ${holder:-another} run is still going after ${WAIT}s"; exit 0 ;;
+  *) fail "cannot take the lock $TODO_DIR/run/lock" ;;
+esac
+
 reply="$(mktemp)"
 trap 'rm -f "$reply"' EXIT
 
@@ -131,7 +157,7 @@ flags=(--permission-mode dontAsk --setting-sources project --strict-mcp-config -
 [ -n "${TODO_MODEL:-}" ] && flags+=(--model "$TODO_MODEL")
 (cd "$scratch" && exec python3 "$here/with-timeout.py" "$TIMEOUT" \
   "$CLAUDE_BIN" -p "$prompt" --append-system-prompt "$values" "${flags[@]}" \
-  --allowedTools "${rules[@]}") </dev/null >"$reply" 2>&1 &
+  --allowedTools "${rules[@]}") </dev/null >"$reply" 2>&1 9>&- &
 pid=$!
 # claude runs in its own process group, out of reach of a signal sent to this script's
 # group, so hand the signal on. A trapped signal ends `wait` early; wait again for the stop.

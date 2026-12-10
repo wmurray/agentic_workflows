@@ -256,6 +256,13 @@ printf '# Tuesday\n\n## Notes\n-\n\n## Wins\n- [ ] \n' > "$note"
 printf '# Tuesday\n\n## Notes\n- Paired on the parser\n\n## Wins\n- Shipped the fix\n' > "$WORK/draft-note.md"
 says "empty template bullets may be filled in" yes '^exit=0$'  sh -c 'python3 "$0" note-put "$1" "$2" >/dev/null; echo "exit=$?"' "$TODO_PY" "$WORK/draft-note.md" "$note"
 says "with TODO_WRITE_ROOT set, a note outside it is refused" yes '^todo: will not write outside TODO_WRITE_ROOT: '  env TODO_WRITE_ROOT="$WORK/sandbox" python3 "$TODO_PY" note-put "$WORK/draft-note.md" "$note"
+mkdir -p "$TODO_DIR"; rm -f "$WORK/held" "$WORK/released"
+python3 -c 'import fcntl, sys, time; f = open(sys.argv[1], "w"); fcntl.flock(f, fcntl.LOCK_EX); open(sys.argv[2], "w").close(); time.sleep(1); open(sys.argv[3], "w").close()' "$TODO_DIR/today.state.json.lock" "$WORK/held" "$WORK/released" &
+holder=$!
+for _ in $(seq 50); do [ -e "$WORK/held" ] && break; sleep 0.1; done
+todo note-put "$WORK/draft-note.md" "$note" >/dev/null
+says "note-put reads and replaces the note under todo.py's lock" yes '^released$'  sh -c '[ -e "$0" ] && echo released' "$WORK/released"
+wait "$holder"
 
 echo "note-put, write and propose in a run: drafts only from the scratch folder, only to today's note"
 # inrun CMD...: todo.py with the fences an unattended run sets
@@ -465,6 +472,18 @@ says "a run that starts before TODO_NOT_BEFORE does nothing" yes '^exit=0 eod: s
 says "  ... claude is not called"             yes '^absent$'  sh -c '[ -e "$0" ] && echo present || echo absent' "$STUB_ARGS"
 says "  ... and the list stays"               yes '^<!-- todo v1 date:2026-12-07 -->$'  head -1 "$TODO_DIR/today.md"
 says "TODO_NOT_BEFORE that isn't HH:MM fails, rather than skip every run" yes '^exit=1 eod: TODO_NOT_BEFORE must be HH:MM, got 5:30pm$'  runenv TODO_NOT_BEFORE=5:30pm "$RUN" eod
+
+echo "run-unattended: one run at a time, as when launchd starts a missed daily and eod together"
+fresh; rm -f "$WORK/inside"
+runenv STUB_DO='touch "$STUB_ARGS.inside"; sleep 3; '"$STUB_DO" "$RUN" daily >"$WORK/first.out" &
+first=$!
+for _ in $(seq 50); do [ -e "$STUB_ARGS.inside" ] && break; sleep 0.1; done
+says "a second run while one is going waits, then skips" yes '^exit=0 eod: skipped, a daily run is still going after 1s$'  runenv TODO_LOCK_WAIT=1 STUB_DO='python3 "$TODO_PY" wipe --force' "$RUN" eod
+wait "$first"
+says "  ... and the first run finishes"         yes '^exit=0 daily: wrote the note and 6 items$'  cat "$WORK/first.out"
+says "  ... with the list the second run would have wiped" yes '^<!-- todo v1 date:2026-12-07 -->$'  head -1 "$TODO_DIR/today.md"
+rm -f "$STUB_ARGS.inside"
+says "TODO_LOCK_WAIT that isn't whole seconds fails" yes '^exit=1 eod: TODO_LOCK_WAIT must be whole seconds, got 1m$'  runenv TODO_LOCK_WAIT=1m "$RUN" eod
 
 echo "schedule.py: the launchd templates, filled and checked, with nothing installed"
 SCHED="$HERE/../launchd/schedule.py"

@@ -265,7 +265,8 @@ with. `TODO_TIMEOUT` (whole seconds, default 1200) stops claude and every comman
 started, and the run fails. A TERM, INT or HUP sent to the runner stops them the same
 way. `TODO_MODEL`, when set, goes to claude as `--model`; unset, claude picks.
 `TODO_NOT_BEFORE=HH:MM` makes a run that starts earlier in the day exit 0 and do nothing
-(see Scheduling).
+(see Scheduling). One run goes at a time: a run that starts while another holds
+`run/lock` waits `TODO_LOCK_WAIT` seconds (default 60), then exits 0 with a skip line.
 
 The run signs in the way claude finds: a claude.ai login in the login keychain,
 `CLAUDE_CODE_OAUTH_TOKEN`, or `ANTHROPIC_API_KEY`. A claude.ai login ends on a date
@@ -343,8 +344,9 @@ login keychain is open. launchd starts a job missed while the Mac slept once it 
 and skips one missed while the Mac was off. The eod plist's `TODO_NOT_BEFORE` stops an eod
 run that launchd starts the next morning from wiping that morning's list. The next daily
 run then archives the unread list and adds its ticks to "Yesterday, I" (see
-[Lifecycle](#lifecycle)). The runner writes its own log, so the plists set no
-`StandardOutPath`.
+[Lifecycle](#lifecycle)). A wake after both times starts the daily and eod together: the
+run lock lets one through and the other skips. The runner writes its own log, so the
+plists set no `StandardOutPath`.
 
 ## Config
 
@@ -366,6 +368,7 @@ run then archives the unread list and adds its ticks to "Yesterday, I" (see
 | `TODO_MODEL` | unset, so claude picks | runner, as `--model` |
 | `TODO_TIMEOUT` | `1200` | runner; whole seconds |
 | `TODO_NOT_BEFORE` | unset | runner; `HH:MM`, set by the eod plist |
+| `TODO_LOCK_WAIT` | `60` | runner; whole seconds a run waits for another to finish |
 | `TODO_DAILY_AT` | `08:30` | `schedule.py render daily` |
 | `TODO_EOD_AT` | `17:30` | `schedule.py render eod` |
 | `EOD_UNATTENDED_PUSH` | `0` | runner; `1` lets eod push the vault |
