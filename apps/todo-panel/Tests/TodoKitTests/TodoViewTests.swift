@@ -18,6 +18,29 @@ final class TodoViewTests: XCTestCase {
         XCTAssertEqual(view(date: nil, done: 0, total: 0).heading, "To-do")
     }
 
+    func testASectionSaysWhetherItsItemsTakeTicks() throws {
+        let decode = { (json: String) in try JSONDecoder().decode(TodoView.Section.self, from: Data(json.utf8)) }
+        XCTAssertFalse(try decode(#"{"name": "Meetings", "ticks": false, "items": []}"#).ticks)
+        XCTAssertTrue(try decode(#"{"name": "Priorities", "ticks": true, "items": []}"#).ticks)
+        XCTAssertTrue(try decode(#"{"name": "Priorities", "items": []}"#).ticks)
+    }
+
+    func testAMeetingHasPassedOnceItEnds() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/New_York")!
+        let at = { (day: Int, hour: Int, minute: Int) in
+            calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute))!
+        }
+        let meeting = TodoView.Item(id: "sync", text: "12:30 PM Sync (~30m)", attrs: [:], done: false, time: "12:30", ends: "13:00")
+        let task = TodoView.Item(id: "task", text: "Ship it (~30m)", attrs: [:], done: false)
+        let list = view(date: "2026-12-07", done: 0, total: 1)
+        XCTAssertFalse(list.passed(meeting, now: at(7, 12, 59), calendar: calendar))
+        XCTAssertTrue(list.passed(meeting, now: at(7, 13, 0), calendar: calendar))
+        XCTAssertTrue(list.passed(meeting, now: at(8, 9, 0), calendar: calendar), "a list from an earlier day")
+        XCTAssertFalse(list.passed(meeting, now: at(6, 23, 0), calendar: calendar), "a list for a later day")
+        XCTAssertFalse(list.passed(task, now: at(8, 9, 0), calendar: calendar))
+    }
+
     func testAPickedDayGoesBackToTodoPyAsYYYYMMDD() {
         XCTAssertEqual(ISODay.string(ISODay.date("2026-12-16")!), "2026-12-16")
         XCTAssertEqual(ISODay.string(ISODay.date("2027-03-01")!.addingTimeInterval(23 * 3600)), "2027-03-01")

@@ -28,12 +28,18 @@ Every command exits 0 on success. A refusal prints one line starting `todo:` and
 
 ## Files
 
-Two files under `$TODO_DIR` (default `~/.claude/todo`) are the interface, and `archive/`
+Two files under `$TODO_DIR` (default `~/.local/state/todo`) are the interface, and `archive/`
 keeps earlier days' copies. They are local: never commit or sync them. They describe your
 work, so only your user can read them: `todo.py` and the runner make the folder 0700 and new files
 0600, whatever the umask. A file they replace keeps its mode, and a new note in the vault
 gets the mode your umask gives. The page is another matter: any user of this Mac can reach
 it (see [The page](#the-page)).
+
+The folder was `~/.claude/todo` before. Claude Code refuses a `dontAsk` run's writes under any
+folder named `.claude`, so an unattended run could not write its own scratch files there.
+Nothing moves the old folder for you: while it is there and `~/.local/state/todo` is not,
+`todo.py` and the runner print one line naming the new folder after each success. To bring the
+old list along, run `mkdir -p ~/.local/state && mv ~/.claude/todo ~/.local/state/todo`.
 
 | file | written by | holds |
 |---|---|---|
@@ -55,6 +61,9 @@ line by every command; move it aside and the next write starts a new one.
 ## Priorities
 - [ ] Review [PR #123](https://example.com/pr/123) (~15m) <!-- id:review-pr-123 -->
 
+## Meetings
+- 9:30 AM Standup (~15m) <!-- id:9-30-am-standup -->
+
 ## Needs your hands
 - [ ] Review [PR #123](https://example.com/pr/123) (~15m) <!-- id:review-pr-123 -->
 
@@ -67,14 +76,22 @@ line by every command; move it aside and the next write starts a new one.
 - [ ] Tidy the release checklist (~30m) <!-- id:tidy-the-release-checklist -->
 ```
 
-The first line names the list's day. The five sections always appear, in this order.
+The first line names the list's day. The six sections always appear, in this order.
 Priorities holds at most 3 items and Radar at most 2; the others hold any number.
+
+Meetings holds the day's fixed times. Each one starts with its time, as `9:30 AM` or
+`14:00`, and its estimate is how long it runs. A meeting has no tick box: `tick` refuses
+one, and meetings stay out of the counts, the moves `propose` wants, the check `wipe` makes
+and `archive`'s lists. `wipe` still moves them to the archive with the rest of the list.
+`show` sorts them by time, gives each its `time` and `ends` as 24-hour `HH:MM`, and gives
+every section a `ticks` flag, false for Meetings.
 
 A draft is the same shape without the header, the title or the markers. `write` refuses a
 draft with no items, text before the first section heading, an unknown section, a line
 that is not a list item, an item with no estimate written as `(~15m)` or `(~2h)` at its
 end, a vague time ("a bit", "some time"), a due or by date that is not a real date, one id
-on two items with different text, or too many items in a capped section.
+on two items with different text, too many items in a capped section, a meeting that does
+not start with its time, or a meeting's id under another section too.
 
 An item's id is the first five words of its text, in letters a to z and digits, without
 link URLs, the estimate or a `(due: ...)` or `(by: ...)` date, so a re-dated item keeps its
@@ -158,8 +175,8 @@ tags, as a row's does.
    list, which `/eod` never read when it did not run (say the lid was shut), and the run
    adds them to "Yesterday, I". It prints apart, as `run_ticks`, the items only an `/eod`
    run ticked before it failed: nobody confirmed them, so the run plans them again. It
-   prints as `unticked` the items outside the Radar that nobody ticked or gave a move, and
-   the run plans those again too. After an `/eod` that wiped the list there are none. It
+   prints as `unticked` the items outside the Radar and Meetings that nobody ticked or
+   gave a move, and the run plans those again too. After an `/eod` that wiped the list there are none. It
    also prints `list`, whether that day had a list. With `--keep`, as the runner calls it,
    it keeps that report in `run/daily-last-list.json` until a daily run succeeds, with
    today's list and note written, so a retry after a failure still gets the ticks. A retry
@@ -175,10 +192,11 @@ tags, as a row's does.
    sidecar and calls `tick`. It shows the proposals with a button per move and calls
    `choose`.
 3. Evening: `/eod --unattended` reads `show`, ticks items the evidence shows done, and
-   proposes one move for every item outside the Radar that a person did not tick: `drop`
-   for those it ticked itself. Radar items already live in the backlog, so they need none.
-   It then runs `wipe`, which refuses while an item outside the Radar that no person
-   ticked has no move proposed on the list's day, unless given `--force`. So the run's
+   proposes one move for every item outside the Radar and Meetings that a person did not
+   tick: `drop` for those it ticked itself. Radar items already live in the backlog and
+   meetings take no tick, so neither needs one. It then runs `wipe`, which refuses while an
+   item outside the Radar and Meetings that no person ticked has no move proposed on the
+   list's day, unless given `--force`. So the run's
    ticks are possible and show as done, but an item leaves the plan only by a click: its
    tick, or its proposed move the next day. `wipe` then moves the list and the sidecar's
    ticks to `archive/<day>/`, as `archive` does. A second list the same day goes to
@@ -248,7 +266,8 @@ open -na "Google Chrome" --args --app=http://127.0.0.1:7341/ --window-size=500,9
 
 The page shows the list's day, the count of items you ticked, each section that has items,
 and the proposed moves with a button per offer. An item only a run ticked shows with a clear
-box and a "run ticked: confirm" chip, and a click confirms it. A button for a Warm or Ice that was not proposed
+box and a "run ticked: confirm" chip, and a click confirms it. A meeting shows with no box,
+and dims once it ends. A button for a Warm or Ice that was not proposed
 asks for what the move needs first: a date or a reason. A click on the proposed Warm or Ice
 reuses its date or reason. The page reloads the list every 5 seconds and when its window
 gains focus.
@@ -374,7 +393,8 @@ The runner prints that summary and exits 0, or prints one line and exits 1. It a
 checks the files themselves: daily must leave a list for today, and eod must leave none.
 
 Each run appends claude's full reply and one timestamped outcome line to
-`$TODO_DIR/log/<day>-<mode>.log`, so a run that fails before claude starts is logged too.
+`~/Library/Logs/todo/<day>-<mode>.log` (`TODO_LOG_DIR` overrides the folder), so a run that
+fails before claude starts is logged too. Console.app lists `~/Library/Logs` in its sidebar.
 A run deletes the logs dated more than 13 days before its own, which keeps 14 days.
 
 `VAULT` is required: unset, or still the template's `<your-vault>` placeholder, the run
@@ -475,7 +495,8 @@ plists set no `StandardOutPath`.
 
 | env | default | used by |
 |---|---|---|
-| `TODO_DIR` | `~/.claude/todo` | both |
+| `TODO_DIR` | `~/.local/state/todo` | both, and the panel |
+| `TODO_LOG_DIR` | `~/Library/Logs/todo` | runner; `schedule.py` copies it |
 | `TODO_TODAY` | the system date | both; pins the day for tests |
 | `TODO_HOLIDAYS` | `$TODO_DIR/holidays.txt` | `todo.py`, where missing means weekends only; runner, which skips a listed day |
 | `TODO_WRITE_ROOT` | unset (runner: `$VAULT`) | `todo.py` |

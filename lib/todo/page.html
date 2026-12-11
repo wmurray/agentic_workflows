@@ -45,6 +45,9 @@
   }
   li.item input { margin: 3px 0 0; flex: none; accent-color: var(--accent); }
   li.item label { flex: 1; min-width: 0; cursor: pointer; overflow-wrap: anywhere; }
+  li.item .what { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  li.item.passed { opacity: .45; }
+  .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   li.item.done label .words { color: var(--muted); text-decoration: line-through; }
   .chip {
     display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 8px;
@@ -209,12 +212,38 @@ function row(item, section) {
       kicked && h("span", { class: "chip" }, `kicked ${kicked}x`)));
 }
 
+function today() {
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  return {
+    date: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`,
+    time: `${pad(now.getHours())}:${pad(now.getMinutes())}`,
+  };
+}
+
+// Over once the list's day has gone, or once its end has come today. The 5s poll redraws it.
+function passed(item) {
+  if (!item.ends || !view.date) return false;
+  const now = today();
+  return view.date < now.date || (view.date === now.date && now.time >= item.ends);
+}
+
+function meeting(item) {
+  const { body, estimate } = itemText(item.text);
+  const over = passed(item);
+  return h("li", { class: over ? "item passed" : "item" },
+    h("span", { class: "what" },
+      h("span", { class: "words" }, body),
+      estimate && h("span", { class: "chip" }, `~${estimate}`),
+      over && h("span", { class: "unseen" }, " (over)")));
+}
+
 function section(sec, index) {
   if (!sec.items.length) return null;
   const list = sec.name === "Step-by-step order" ? "ol" : "ul";
   return h("section", {},
     h("h2", {}, sec.name),
-    h(list, {}, sec.items.map((item) => row(item, index))));
+    h(list, {}, sec.items.map((item) => sec.ticks === false ? meeting(item) : row(item, index))));
 }
 
 function ask(proposal, offer) {

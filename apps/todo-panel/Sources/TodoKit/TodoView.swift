@@ -13,7 +13,19 @@ public struct TodoView: Decodable, Equatable, Sendable {
 
     public struct Section: Decodable, Equatable, Sendable {
         public var name: String
+        /// False for Meetings, whose items have no tick box.
+        public var ticks: Bool
         public var items: [Item]
+
+        private enum CodingKeys: String, CodingKey { case name, ticks, items }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            name = try c.decode(String.self, forKey: .name)
+            // A todo.py from before Meetings sends no flag, and all its sections take ticks.
+            ticks = try c.decodeIfPresent(Bool.self, forKey: .ticks) ?? true
+            items = try c.decode([Item].self, forKey: .items)
+        }
     }
 
     public struct Item: Decodable, Equatable, Sendable {
@@ -26,6 +38,9 @@ public struct TodoView: Decodable, Equatable, Sendable {
         public var due: String?
         public var by: String?
         public var when: String?
+        /// A meeting's start and end, as 24-hour HH:MM on the list's day.
+        public var time: String?
+        public var ends: String?
     }
 
     public struct Proposal: Decodable, Equatable, Sendable {
@@ -61,6 +76,15 @@ extension TodoView {
     public var badge: String {
         guard total > 0 else { return "" }
         return confirmed < total ? "\(total - confirmed) left" : "all done"
+    }
+
+    /// A meeting that ended before `now`, which shows quieter so the day keeps its shape.
+    /// Every meeting on an earlier day's list has ended.
+    public func passed(_ item: Item, now: Date, calendar: Calendar = .current) -> Bool {
+        guard let ends = item.ends, let date else { return false }
+        let at = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: now)
+        let today = String(format: "%04d-%02d-%02d", at.year!, at.month!, at.day!)
+        return date < today || (date == today && String(format: "%02d:%02d", at.hour!, at.minute!) >= ends)
     }
 
     /// The list's day as the page heads it ("Mon 12-07"), in any locale or time zone.

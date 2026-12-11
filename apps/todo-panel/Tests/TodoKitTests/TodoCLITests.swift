@@ -17,6 +17,15 @@ final class TodoCLITests: XCTestCase {
         XCTAssertEqual(view.sections.map(\.name).first, "Priorities")
     }
 
+    func testMeetingsArriveWithNoTicksInTimeOrder() async throws {
+        try fixture.todo("write", input: "## Meetings\n- 2:00 PM Planning (~1h)\n- 9:30 AM Standup (~15m)\n")
+        let view = try await cli.show()
+        let meetings = try XCTUnwrap(view.sections.first { $0.name == "Meetings" })
+        XCTAssertFalse(meetings.ticks)
+        XCTAssertEqual(meetings.items.map { "\($0.time ?? "-")-\($0.ends ?? "-")" }, ["09:30-09:45", "14:00-15:00"])
+        XCTAssertEqual(view.total, 0)
+    }
+
     func testTickWritesThroughTodoPy() async throws {
         try fixture.writeDay()
         try await cli.tick("pr-12")

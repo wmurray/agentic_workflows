@@ -21,7 +21,7 @@ The steps change like this:
 - e. Find the gaps as the steps say. For each unticked list item the evidence shows done, run `<todo> tick <id>`. Never untick an item. Your ticks show as done but do not count as the user's: each item you tick still needs a `drop` move in step h, so it leaves only when the user clicks it.
 - f. Skip the step that asks for anything else. Ask nothing, skip the stale-PR check, and never run `pr-bump.sh`.
 - g. Write the whole updated note to `<scratch>/note.md`, then run `<todo> note-put "<scratch>/note.md" "<today's note>"`. Mark a plan checkbox `[x]` when its list item is ticked. note-put writes through a temp file and refuses a note that drops or changes a line already there, though ticking a checkbox is allowed. So add and tick, and keep every line you wrote. If it refuses, it names each line to fix: fix them all in the draft and run it once more. If it refuses again, reply fail with its message.
-- h. Skip the demotion questions and the Triage sweep, and write nothing to the backlog. When there is a list, propose one destination for each item outside the Radar that the user did not tick (`show` gives `"ticked": "hand"` for theirs), in `<scratch>/moves.json`:
+- h. Skip the demotion questions and the Triage sweep, and write nothing to the backlog. When there is a list, propose one destination for each item outside the Radar and Meetings that the user did not tick (`show` gives `"ticked": "hand"` for theirs), in `<scratch>/moves.json`:
 
    ```json
    [{"id": "pr-12", "move": "tomorrow"},

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """todo.py: the daily to-do list's file contract.
 
-Two files under $TODO_DIR (default ~/.claude/todo) are the interface. Any display reads
+Two files under $TODO_DIR (default ~/.local/state/todo) are the interface. Any display reads
 them, and only this script writes them:
 
   today.md            the list, rewritten by `write`
@@ -28,6 +28,7 @@ import tempfile
 
 SECTIONS = [
     "Priorities",
+    "Meetings",
     "Needs your hands",
     "Agents can run in parallel",
     "Step-by-step order",
@@ -44,8 +45,11 @@ class Refused(Exception):
     """A request the contract does not allow. main() prints it as one line and exits 1."""
 
 
+DEFAULT_DIR = "~/.local/state/todo"
+
+
 def todo_dir():
-    return os.environ.get("TODO_DIR") or os.path.expanduser("~/.claude/todo")
+    return os.environ.get("TODO_DIR") or os.path.expanduser(DEFAULT_DIR)
 
 
 def today():
@@ -180,6 +184,9 @@ VAGUE_RE = re.compile(r"\b(a bit|some time|a while)\b", re.IGNORECASE)
 
 
 TAG_RE = re.compile(r"\s*\((due|by): (\d{4}-\d{2}-\d{2})\)")
+LENGTH_RE = re.compile(r"\(~(\d+(?:\.\d+)?)([mh])\)\s*$")
+# A meeting starts with its time: 9:30 AM, or 14:00 with no AM or PM.
+TIME_RE = re.compile(r"^(?P<hour>\d{1,2}):(?P<minute>\d{2})(?:\s*(?P<half>[AaPp][Mm]))?(?=\s)")
 # A line break in a reason would start a new line in the backlog, so free text that reaches
 # a file is one line of printable characters. Tabs are allowed.
 CONTROL_RE = re.compile("[\x00-\x08\x0a-\x1f\x7f-\x9f\u2028\u2029]")
@@ -245,6 +252,8 @@ def parse_draft(text, known=None, check=False):
                 raise Refused(f'an item under "{current}" has text {described(reason)}: {item["text"]}')
         if not ESTIMATE_RE.search(item["text"]):
             raise Refused(f"no time estimate like (~15m): {item['text']}")
+        if current == "Meetings" and start_of(item["text"]) is None:
+            raise Refused(f"a meeting starts with its time, like 9:30 AM or 14:00: {item['text']}")
         vague = VAGUE_RE.search(item["text"])
         if vague:
             raise Refused(f'vague time "{vague.group(1)}": {item["text"]}')
@@ -269,6 +278,12 @@ def parse_draft(text, known=None, check=False):
         ids = [item["id"] for item in items]
         for twice in sorted({i for i in ids if ids.count(i) > 1}):
             raise Refused(f'id "{twice}" appears twice under "{name}"')
+    # A meeting has no tick, so an id under Meetings and elsewhere could not be ticked.
+    meetings = {item["id"] for item in sections["Meetings"]}
+    for name, items in sections.items():
+        for item in items if name != "Meetings" else ():
+            if item["id"] in meetings:
+                raise Refused(f'"{item["id"]}" is a meeting, so it may not also be under "{name}"')
     # One tick marks every item with an id, so one id never covers two different items.
     texts = {}
     for item in (item for items in sections.values() for item in items):
@@ -306,7 +321,8 @@ def render(date, sections):
         out.append(f"## {name}")
         for item in sections[name]:
             attrs = "".join(f" {k}:{v}" for k, v in item["attrs"].items())
-            out.append(f"- [ ] {item['text']} <!-- id:{item['id']}{attrs} -->")
+            box = "" if name == "Meetings" else "[ ] "
+            out.append(f"- {box}{item['text']} <!-- id:{item['id']}{attrs} -->")
         out.append("")
     return "\n".join(out)
 
@@ -392,10 +408,11 @@ def read_state():
 
 
 def first_items(sections, skip=()):
-    """Each id's first item in section order, so an id listed in three sections counts once."""
+    """Each id's first item in section order, so an id listed in three sections counts once.
+    Meetings are never in it: they take no tick, no count and no move."""
     out = {}
     for name in SECTIONS:
-        if name not in skip:
+        if name not in skip and name != "Meetings":
             for item in sections[name]:
                 out.setdefault(item["id"], item)
     return out
@@ -435,6 +452,33 @@ def row(item, tick):
             "done": tick is not None, "ticked": tick and tick.get("source"), "due": due, "by": by, "when": when}
 
 
+def start_of(text):
+    """A meeting's start in minutes after midnight, or None when the text does not start with
+    a time."""
+    m = TIME_RE.match(text)
+    if not m:
+        return None
+    hour, minute, half = int(m["hour"]), int(m["minute"]), (m["half"] or "").lower()
+    if minute > 59 or (not 1 <= hour <= 12 if half else hour > 23):
+        return None
+    if half:
+        hour = hour % 12 + (12 if half == "pm" else 0)
+    return hour * 60 + minute
+
+
+def hhmm(minutes):
+    return f"{minutes // 60:02d}:{minutes % 60:02d}"
+
+
+def meeting_row(item):
+    """A meeting's row: never done, with its start and its end, which is the start plus the
+    estimate and at most midnight."""
+    start = start_of(item["text"])
+    amount, unit = LENGTH_RE.search(item["text"]).groups()
+    length = round(float(amount) * (60 if unit == "h" else 1))
+    return dict(row(item, None), time=hhmm(start), ends=hhmm(min(start + length, 24 * 60)))
+
+
 def ordered(rows, day):
     """Hard-due items due by today go first. The other dated items keep the places they
     hold but swap among themselves: hard-due by date, then by-items by date. Undated
@@ -466,10 +510,13 @@ def view():
     ticks = {i: tick_of(state, item) for i, item in first_items(sections).items()}
     out = []
     for name in SECTIONS:
-        rows = [row(item, ticks[item["id"]]) for item in sections[name]]
-        if name != "Step-by-step order":
+        if name == "Meetings":
+            rows = sorted((meeting_row(item) for item in sections[name]), key=lambda r: r["time"])
+        else:
+            rows = [row(item, ticks[item["id"]]) for item in sections[name]]
+        if name not in ("Meetings", "Step-by-step order"):
             rows = ordered(rows, today().isoformat())
-        out.append({"name": name, "items": rows})
+        out.append({"name": name, "ticks": name != "Meetings", "items": rows})
     return {
         "date": date.isoformat() if date else None,
         "done": sum(1 for t in ticks.values() if t),
@@ -503,7 +550,10 @@ def cmd_tick(args):
         if undo:
             state["ticks"].pop(item_id, None)
             return 0
-        item = first_items(read_list()[1]).get(item_id)
+        sections = read_list()[1]
+        item = first_items(sections).get(item_id)
+        if item is None and any(m["id"] == item_id for m in sections["Meetings"]):
+            raise Refused(f'"{item_id}" is a meeting, which has no tick')
         if item is None:
             raise Refused(f'no item "{item_id}" on the list')
         if not by_hand(tick_of(state, item)):
@@ -643,15 +693,16 @@ def check_move(m, unticked, hand_ticked):
     if m["id"] in hand_ticked:
         raise Refused(f'"{m["id"]}" is ticked done and needs no move')
     if m["id"] not in unticked:
-        raise Refused(f'no unticked item "{m["id"]}" outside the Radar')
+        raise Refused(f'no unticked item "{m["id"]}" outside the Radar and Meetings')
     check_fields(m["id"], m["move"], m.get("next"), m.get("reason"))
 
 
 def cmd_propose(args):
     """propose [MOVES]: /eod's moves for unticked items, a JSON list of {id, move, next?, reason?}.
 
-    Every item outside the Radar that you did not tick needs exactly one move, including one
-    an unattended run ticked; Radar items already live in the backlog. A new proposal for an id replaces the old one. Proposals for ids not in
+    Every item outside the Radar and Meetings that you did not tick needs exactly one move,
+    including one an unattended run ticked; Radar items already live in the backlog, and
+    meetings take no tick. A new proposal for an id replaces the old one. Proposals for ids not in
     this set stay until someone chooses them.
     """
     moves = read_moves(args)
@@ -713,7 +764,7 @@ def cmd_wipe(args):
     """wipe [--force]: move today.md and its ticks to archive/<the list's day>/ after /eod
     has read them. Proposals stay.
 
-    Refuses while an item outside the Radar has neither your tick nor a move proposed for
+    Refuses while an item outside the Radar and Meetings has neither your tick nor a move proposed for
     this list, since the wipe would lose it. A tick an unattended run made does not count.
     --force wipes anyway.
     """
@@ -802,8 +853,8 @@ def cmd_archive(args):
     The sidecar starts on today with no ticks and keeps its proposals, so the next apply
     still files them. Prints whether that day had a list, the items you ticked on it, which
     /eod never read if it did not finish, apart from them the items only an unattended run
-    ticked, which are not done until you say so, and the items outside the Radar that
-    nobody ticked or gave a move. With --keep, prints keep_report's report instead.
+    ticked, which are not done until you say so, and the items outside the Radar and
+    Meetings that nobody ticked or gave a move. With --keep, prints keep_report's report instead.
     """
     if args not in ([], ["--keep"]):
         raise Refused("usage: archive [--keep]")
@@ -1317,13 +1368,27 @@ def check_run(command, args):
             raise Refused(f"an unattended run may not use {command} {flag}")
 
 
+def moved_notice():
+    """The list's folder was ~/.claude/todo before, where Claude Code refuses an unattended
+    run's writes. While only the old one is there, name the new one, and move nothing."""
+    old, new = os.path.expanduser("~/.claude/todo"), os.path.expanduser(DEFAULT_DIR)
+    if not os.environ.get("TODO_DIR") and os.path.isdir(old) and not os.path.exists(new):
+        return f"todo: the list now lives in {new}; {old} was left as it was"
+    return None
+
+
 def main(argv):
     if not argv or argv[0] not in COMMANDS:
         print(f"usage: todo.py {{{','.join(COMMANDS)}}} ...", file=sys.stderr)
         return 2
+    notice = moved_notice()
     try:
         check_run(argv[0], argv[1:])
-        return COMMANDS[argv[0]](argv[1:])
+        done = COMMANDS[argv[0]](argv[1:])
+        # After a success only: the page and the panel show a refusal's stderr as one line.
+        if notice:
+            print(notice, file=sys.stderr)
+        return done
     except Refused as e:
         print(f"todo: {e}", file=sys.stderr)
         return 1
