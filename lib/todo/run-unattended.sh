@@ -10,22 +10,36 @@ case "$mode" in
   *) echo "usage: run-unattended.sh daily|eod" >&2; exit 2 ;;
 esac
 
-TODO_DIR="${TODO_DIR:-$HOME/.claude/todo}"
+# An empty HOME counts as unset, as it does for todo.py and the panel: the login's home.
+[ -n "${HOME:-}" ] || export HOME="$(id -P | cut -d: -f9)"
+# The list lived in ~/.claude/todo before, where Claude Code refuses a run's writes. While
+# the old folder holds a list and the new one holds none, stop and say how to move it.
+holds_list() { [ -e "$1/today.md" ] || [ -e "$1/today.state.json" ]; }
+moved=""
+if [ -z "${TODO_DIR:-}" ] && holds_list "$HOME/.claude/todo" && ! holds_list "$HOME/.local/state/todo"; then
+  new="$HOME/.local/state/todo" old="$HOME/.claude/todo"
+  moved="the list now lives in $new, and $old still holds a list; move it: mkdir -p $new && mv $old/* $new/"
+fi
+TODO_DIR="${TODO_DIR:-$HOME/.local/state/todo}"
 # What a run keeps in TODO_DIR describes the day's work, so only its owner may read it.
 # claude gets the login's umask back, so a pulled or new vault file matches the rest.
 login_umask="$(umask)"
 umask 077
 day="${TODO_TODAY:-$(date +%F)}"
-log="$TODO_DIR/log/$day-$mode.log"
+# The Mac keeps a program's logs in ~/Library/Logs, where Console.app finds them.
+LOG_DIR="${TODO_LOG_DIR:-$HOME/Library/Logs/todo}"
+log="$LOG_DIR/$day-$mode.log"
 # A schedule shows nobody the output, so the outcome goes to the day's log as well.
 report() { echo "$mode: $*"; { echo "$(date '+%F %T') $mode: $*" >>"$log"; } 2>/dev/null; }
 fail() { report "$*" >&2; exit 1; }
 # The C locale keeps month and day names in English, as the vault's paths spell them.
 on() { LC_ALL=C date -j -v"$1" -f %F "$day" "$2"; }
-mkdir -p "$TODO_DIR/log" || fail "cannot make $TODO_DIR/log"
+mkdir -p "$LOG_DIR" || fail "cannot make $LOG_DIR"
+[ -z "$moved" ] || fail "$moved"
+mkdir -p "$TODO_DIR" || fail "cannot make $TODO_DIR"
 # Keep the logs of today and the 13 days before it.
 oldest="$(on -13d +%F)"
-for f in "$TODO_DIR/log"/????-??-??-*.log; do
+for f in "$LOG_DIR"/????-??-??-{daily,eod}.log; do
   name="${f##*/}"
   [[ -e "$f" && "${name:0:10}" < "$oldest" ]] && rm -f "$f"
 done
@@ -204,7 +218,7 @@ esac
 if [ "$mode" = daily ] && [ "$(head -1 "$TODO_DIR/today.md" 2>/dev/null)" != "<!-- todo v1 date:$day -->" ]; then
   fail "said ok but today.md has no list for $day"
 fi
-if [ "$mode" = daily ] && ! grep -q '^- \[ \] ' "$TODO_DIR/today.md"; then
+if [ "$mode" = daily ] && ! grep -q '^- ' "$TODO_DIR/today.md"; then
   fail "said ok but today.md has no items"
 fi
 if [ "$mode" = daily ] && [ ! -f "$TODO_NOTE" ]; then

@@ -9,6 +9,7 @@ import datetime
 import json
 import os
 import plistlib
+import pwd
 import re
 import shlex
 import shutil
@@ -22,7 +23,7 @@ TIMEOUT = 60
 # What the runner, the commands and the gatherer read, copied when set, since launchd
 # reads no shell profile. Secrets such as JIRA_API_TOKEN are never copied.
 SETTINGS = [
-    "TODO_DIR", "TODO_MODEL", "TODO_TIMEOUT", "TODO_HOLIDAYS", "TODO_WRITE_ROOT",
+    "TODO_DIR", "TODO_LOG_DIR", "TODO_MODEL", "TODO_TIMEOUT", "TODO_HOLIDAYS", "TODO_WRITE_ROOT",
     "TODO_GATHER", "TODO_COMMANDS_DIR", "BACKLOG_FILE", "VAULT_SYNC", "EOD_UNATTENDED_PUSH",
     "SOURCE_DIR", "REPOS", "GH_TEAM", "GIT_AUTHOR", "JIRA_PROJECT", "JIRA_EMAIL", "JIRA_BASE_URL",
 ]
@@ -173,7 +174,8 @@ def links(url):
 
 
 def command(env, mode):
-    folder = env.get("TODO_COMMANDS_DIR") or os.path.join(env.get("HOME", ""), ".claude", "commands")
+    home = env.get("HOME") or pwd.getpwuid(os.getuid()).pw_dir
+    folder = env.get("TODO_COMMANDS_DIR") or os.path.join(home, ".claude", "commands")
     path = os.path.join(folder, f"{mode}.md")
     if not os.path.isfile(path):
         raise Refused(f"no command at {path}")

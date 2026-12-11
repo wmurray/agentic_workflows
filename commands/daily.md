@@ -31,16 +31,17 @@ The steps change like this:
 Write the list to `<scratch>/list.md`, then run `<todo> write "<scratch>/list.md"`. The to-do panel shows it as checkboxes until `/eod` wipes it. The list has these `##` headings, in this order, and nothing else:
 
 - `## Priorities`: at most 3 items, the ones that matter most today.
-- `## Needs your hands`: everything only you can do: reviews, decisions, merges, meetings you must join.
+- `## Meetings`: each calendar event today that needs you there, starting with its start time and ending with its length as the estimate, like `- 9:30 AM Standup (~15m)`. A meeting goes here and in no other section. It has no tick box, so it never needs a move.
+- `## Needs your hands`: everything only you can do: reviews, decisions, merges.
 - `## Agents can run in parallel`: work an agent could take while you do the rest. Listed only: nothing is started. Production monitoring queries, merges and anything posted to other people stay with you.
-- `## Step-by-step order`: every item of the day, in the order to do them, with each meeting placed at its time of day.
+- `## Step-by-step order`: every item of the day except the meetings, in the order to do them, fitted into the time between meetings.
 - `## Radar`: at most 2 backlog items that are not on today's plan. Take items with a `(next: YYYY-MM-DD)` date first, oldest date first. When fewer than 2 have one, add the Warm items with the oldest `since:` date.
 
-Every item is one line: `- ` then a sentence that starts with a verb and ends with a time estimate written exactly as `(~15m)` or `(~2h)`, like `- Review [PR #123](url) (~15m)`. Never "a bit" or "some time". The `--unattended` argument is not a plan item. Link tickets and PRs by the linking rule. Keep it plain and specific, with no em dashes. Sections other than Priorities and Radar list every item, however many there are.
+Every item is one line: `- ` then a sentence that starts with a verb (a meeting starts with its time) and ends with a time estimate written exactly as `(~15m)` or `(~2h)`, like `- Review [PR #123](url) (~15m)`. Never "a bit" or "some time". The `--unattended` argument is not a plan item. Link tickets and PRs by the linking rule. Keep it plain and specific, with no em dashes. Sections other than Priorities and Radar list every item, however many there are.
 
 An item from the backlog keeps its `(due: YYYY-MM-DD)` or `(by: YYYY-MM-DD)` just before the estimate. `due` is a hard deadline. `by` is a soft target, the end of the week the item was moved to, so never treat it as urgent. An item due today ranks above every `by` item, and `by` items rank by date.
 
-An item that belongs in several sections is repeated word for word, so a tick in one place ticks it everywhere. If today's list already exists, `write` keeps the ticks of items whose text has not changed.
+An item that belongs in several sections is repeated word for word, so a tick in one place ticks it everywhere. A meeting is never repeated. If today's list already exists, `write` keeps the ticks of items whose text has not changed.
 
 `write` refuses a draft that breaks these rules and says why in one line. Fix the draft and run it again.
 
@@ -179,7 +180,7 @@ Based on open/in-progress tickets, PRs needing attention (review, merge, or fixe
 
 **Slipping PRs:** include any of your own **stale** PRs (`prs_authored` with `staleDays >= 2`, not draft, not freshly bumped — `bumpedDaysAgo` null or ≥ 1) as an explicit plan item — e.g. `- [ ] Bump/merge [PR #N](url) — Nwd untouched`. The point is to make a slipping PR a visible to-do rather than letting it drift. If you've already nudged one in Slack, record it with `~/.claude/lib/pr-bump.sh <Repo>#<Number> "..."` (suppresses it until the next working day) and drop it from the plan.
 
-Order by priority — highest priority item first. Do not include calendar reminders or non-actionable events. Only include meetings/events that require your active participation.
+Order by priority — highest priority item first. Do not include calendar reminders or non-actionable events. Only include meetings/events that require your active participation. In the to-do list they go under `## Meetings`, and in no other section.
 
 **Linking rule:** Link all ticket references in your tracker's URL format (Jira example: `[PROJ-123]($JIRA_BASE_URL/browse/PROJ-123)`). Link PR references as `[PR #N](url)` using the URL from the GitHub query.
 

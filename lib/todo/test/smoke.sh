@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # smoke.sh: the to-do file contract, driven through todo.py against temp dirs.
 #
-# Every case runs with TODO_DIR and the vault paths pointed at a fresh temp dir, and
-# TODO_TODAY pinned, so nothing here can reach ~/.claude/todo or a real vault.
+# Every case runs with TODO_DIR, TODO_LOG_DIR and the vault paths pointed at a fresh temp
+# dir, or HOME at one, and TODO_TODAY pinned, so nothing here can reach ~/.local/state/todo,
+# ~/Library/Logs/todo or a real vault.
 #
 #   ./lib/todo/test/smoke.sh
 set -uo pipefail
@@ -13,7 +14,7 @@ FIX="$HERE/fixtures"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-export TODO_DIR="$WORK/todo"
+export TODO_DIR="$WORK/todo" TODO_LOG_DIR="$WORK/logs"
 export TODO_TODAY=2026-12-07   # a Monday
 # The live section's claude, found before a stub takes its place on PATH.
 LIVE_CLAUDE="${LIVE_CLAUDE:-$(command -v claude 2>/dev/null)}"
@@ -43,9 +44,12 @@ fresh() { rm -rf "$TODO_DIR"; }
 list() { cat "$TODO_DIR/today.md"; }
 state() { cat "$TODO_DIR/today.state.json"; }
 sj() { jq -rc "$1" "$TODO_DIR/today.state.json"; }
-view() { todo show | jq -rc "$1"; }
+# view JQ: jq over show, where sec("Radar") is the section of that name
+view() { todo show | jq -rc "def sec(n): .sections[] | select(.name == n); $1"; }
 # draft "<markdown>": feed a draft to `write`; print "exit=<code> <stderr>" on one line
 draft() { local err rc; err="$(printf '%s\n' "$1" | todo write 2>&1 >/dev/null)"; rc=$?; echo "exit=$rc $err"; }
+# propose '<json>': print "exit=<code> <stderr>" on one line
+propose() { local err rc; err="$(printf '%s\n' "$1" | todo propose 2>&1 >/dev/null)"; rc=$?; echo "exit=$rc $err"; }
 
 echo "write: a draft becomes today.md"
 fresh
@@ -99,6 +103,34 @@ fresh
 todo write < "$FIX/draft-long.md" >/dev/null
 says "all seven items are listed"              yes '^7$'  grep -c '^- \[ \] Do [A-G] ' "$TODO_DIR/today.md"
 
+echo "the default folder: with no TODO_DIR, under a scratch HOME"
+SH="$WORK/home"; mkdir -p "$SH"
+# athome CMD...: run with HOME at the scratch home and no TODO_DIR
+athome() { env -u TODO_DIR HOME="$SH" "$@"; }
+says "write puts the list in ~/.local/state/todo" yes "^$SH/\.local/state/todo/today\.md\$"  athome python3 "$TODO_PY" write "$FIX/draft-basic.md"
+# Asked of the module, so nothing under the real home is read.
+LOGIN_HOME="$(id -P | cut -d: -f9)"
+says "an empty HOME counts as unset, as it does for the runner and the panel: the login's home" yes "^$LOGIN_HOME/\.local/state/todo\$" \
+  env -u TODO_DIR HOME= python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import todo; print(todo.todo_dir())' "$HERE/.."
+# The folder before this one: while it holds a list and the new one holds none, a notice
+# that names the move, and nothing moved.
+OLD="$WORK/oldhome"; mkdir -p "$OLD/.claude/todo"; echo "old list" >"$OLD/.claude/todo/today.md"
+atold() { env -u TODO_DIR HOME="$OLD" "$@"; }
+NEWR="$OLD/\.local/state/todo" OLDR="$OLD/\.claude/todo"
+NOTICE="^todo: the list now lives in $NEWR, and $OLDR still holds a list; move it: mkdir -p $NEWR && mv $OLDR/\* $NEWR/\$"
+says "with a list only in the old folder, a command names the new one and the move" yes "$NOTICE"  atold python3 "$TODO_PY" show
+# The page and the panel show a refusal's one line, so the notice waits for a success.
+says "  ... but a refusal is still its one line" yes '^todo: no item "nope" on the list\|$'  sh -c '"$@" 2>&1 >/dev/null | tr "\n" "|"' _ env -u TODO_DIR HOME="$OLD" python3 "$TODO_PY" tick nope
+says "  ... and the folder that refusal made, with no list in it, keeps the notice" yes "$NOTICE"  atold python3 "$TODO_PY" show
+says "  ... and not with TODO_DIR set"         no 'now lives in'  env HOME="$OLD" TODO_DIR="$WORK/elsewhere" python3 "$TODO_PY" show
+mkdir -p "$WORK/emptyold/.claude/todo/archive"
+says "an old folder with no list in it gets no notice" no 'now lives in'  env -u TODO_DIR HOME="$WORK/emptyold" python3 "$TODO_PY" show
+says "the old folder is left as it was"      yes '^today\.md\|old list\|$'  sh -c 'printf "%s|" "$(ls "$0")" "$(cat "$0/today.md")"' "$OLD/.claude/todo"
+says "the move the notice names brings the list over, with the new folder already there" yes '^old list\|\|$' \
+  sh -c 'new=$1 old=$2; shift 2; eval "$("$@" 2>&1 >/dev/null | sed "s/.*move it: //")" && printf "%s|" "$(cat "$new/today.md")" "$(ls "$old")"' \
+  _ "$OLD/.local/state/todo" "$OLD/.claude/todo" env -u TODO_DIR HOME="$OLD" python3 "$TODO_PY" show
+says "  ... and then no notice"                no 'now lives in'  atold python3 "$TODO_PY" show
+
 echo "show: the merged view a display reads"
 fresh
 todo write < "$FIX/draft-day.md" >/dev/null
@@ -140,7 +172,7 @@ says "a due-today item sorts above the by-item" yes '^renew-the-staging-certific
 says "a hard-due item on its date reads due today" yes '^due today$'  dlview '.sections[0].items[] | select(.id | startswith("renew")) | .when'
 says "  ... and the row text leaves the tag to the label" yes '^Renew the staging certificate \(~15m\)$'  dlview '.sections[0].items[] | select(.id | startswith("renew")) | .text'
 printf '%s\n' '## Step-by-step order' '- Ship the release notes (by: 2026-12-11) (~30m)' '- Renew the staging certificate (due: 2026-12-11) (~15m)' | TODO_DIR="$WORK/steps" TODO_TODAY=2026-12-11 todo write >/dev/null
-says "Step-by-step order keeps the order /daily wrote" yes '^ship-the-release-notes renew-the-staging-certificate$'  sh -c 'TODO_DIR="$0/steps" TODO_TODAY=2026-12-11 python3 "$1" show | jq -r "[.sections[3].items[].id] | join(\" \")"' "$WORK" "$TODO_PY"
+says "Step-by-step order keeps the order /daily wrote" yes '^ship-the-release-notes renew-the-staging-certificate$'  sh -c 'TODO_DIR="$0/steps" TODO_TODAY=2026-12-11 python3 "$1" show | jq -r "[.sections[] | select(.name == \"Step-by-step order\") | .items[].id] | join(\" \")"' "$WORK" "$TODO_PY"
 printf '%s' '[{"id":"ship-the-release-notes","move":"nextweek"},{"id":"renew-the-staging-certificate","move":"tomorrow"},{"id":"reply-to-the-design-thread","move":"drop"}]' | dl todo propose
 dl todo choose ship-the-release-notes nextweek >/dev/null
 dl todo choose renew-the-staging-certificate tomorrow >/dev/null
@@ -149,6 +181,42 @@ cp "$FIX/backlog.md" "$WORK/backlog-dl.md"
 TODO_TODAY=2026-12-14 TODO_DIR="$WORK/deadlines" todo apply --backlog "$WORK/backlog-dl.md" >/dev/null
 says "re-filing replaces an old by date"        yes '^- \[ \] \[2026-12-14\] Ship the release notes \(by: 2026-12-18\)$'  cat "$WORK/backlog-dl.md"
 says "  ... and keeps a hard due date"          yes '^- \[ \] \[2026-12-14\] Renew the staging certificate \(due: 2026-12-11\)$'  cat "$WORK/backlog-dl.md"
+
+echo "meetings: the day's fixed times, with no tick box"
+# A folder of its own, so the sections around this one keep sharing theirs.
+outer="$TODO_DIR"; export TODO_DIR="$WORK/meetings"
+draft "$(printf '%s\n' '## Priorities' '- Ship the release notes draft (~30m)' '## Meetings' '- 2:00 PM Planning (~1h)' '- 9:30 AM Standup (~15m)' '- 12:30 PM Design review (~30m)')" >/dev/null
+says "Meetings comes right after Priorities"     yes '^Priorities\|Meetings\|Needs your hands\|'  view '[.sections[].name] | join("|")'
+says "show says Meetings takes no ticks, and every other section does" yes '^false true$'  view '"\(sec("Meetings").ticks) \([.sections[] | select(.name != "Meetings") | .ticks] | all)"'
+says "meetings sort by time, each with its start and end in 24-hour time" yes '^09:30-09:45 12:30-13:00 14:00-15:00$'  view '[sec("Meetings").items[] | "\(.time)-\(.ends)"] | join(" ")'
+says "  ... and the row text keeps its time"      yes '^9:30 AM Standup \(~15m\)$'  view 'sec("Meetings").items[0].text'
+says "today.md writes a meeting with no box"     yes '^- 9:30 AM Standup \(~15m\) <!-- id:9-30-am-standup -->$'  list
+says "  ... and every other item with one"       yes '^- \[ \] Ship the release notes draft \(~30m\) <!-- id:'  list
+says "meetings stay out of the count"            yes '^0 of 1$'  view '"\(.done) of \(.total)"'
+says "ticking a meeting is refused"              yes '^todo: "9-30-am-standup" is a meeting, which has no tick$'  todo tick 9-30-am-standup
+says "a meeting also listed in another section is refused" yes '^exit=1 todo: "9-30-am-standup" is a meeting, so it may not also be under "Needs your hands"$'  draft "$(printf '%s\n' '## Meetings' '- 9:30 AM Standup (~15m)' '## Needs your hands' '- 9:30 AM Standup (~15m)')"
+says "a move for a meeting is refused"          yes '^exit=1 todo: no unticked item "9-30-am-standup" outside the Radar and Meetings$'  propose '[{"id":"ship-the-release-notes-draft","move":"drop"},{"id":"9-30-am-standup","move":"drop"}]'
+says "  ... and propose wants none"              yes '^exit=0 $'  propose '[{"id":"ship-the-release-notes-draft","move":"drop"}]'
+says "wipe does not wait on a meeting"           yes '^exit=0$'  sh -c 'python3 "$0" wipe; echo "exit=$?"' "$TODO_PY"
+says "  ... and moves the whole list, meetings too" yes '^- 9:30 AM Standup \(~15m\) <!-- id:9-30-am-standup -->$'  cat "$TODO_DIR/archive/2026-12-07/today.md"
+fresh
+draft "$(printf '%s\n' '## Priorities' '- Ship the release notes draft (~30m)' '## Meetings' '- 9:30 AM Standup (~15m)')" >/dev/null
+says "archive leaves meetings out of what nobody ticked or moved" yes '^\["Ship the release notes draft"\]$'  sh -c 'TODO_TODAY=2026-12-08 python3 "$0" archive | jq -c .unticked' "$TODO_PY"
+fresh
+for bad in 'Standup at 9:30 (~15m)' '13:30 PM Standup (~15m)' '24:00 Standup (~15m)' '9:75 AM Standup (~15m)' '٩:٣٠ AM Standup (~15m)'; do
+  says "a meeting that does not start with a time is refused: $bad" yes "^exit=1 todo: a meeting starts with its time, like 9:30 AM or 14:00: ${bad%% (*} \\(~15m\\)$"  draft "$(printf '%s\n' '## Meetings' "- $bad")"
+done
+says "  ... and 14:00 with no AM or PM is taken" yes '^exit=0 $'  draft "$(printf '%s\n' '## Meetings' '- 14:00 Planning (~1h)' '- 9:30am Standup (~15m)')"
+# AM or PM followed by punctuation, as a calendar writes a range, still reads as AM or PM.
+for good in '2:30 PM: Design review|14:30' '2:00 PM–3:00 PM Planning|14:00' '2:00 PM-3:00 PM Planning|14:00' \
+    '9:30 AM - 9:45 AM Standup|09:30' '2:00 PM, Planning|14:00' '2:00 P.M. Planning|14:00' '9:30AM: Standup|09:30' \
+    '9:30 Amazon sync|09:30'; do
+  fresh; draft "$(printf '%s\n' '## Meetings' "- ${good%|*} (~15m)")" >/dev/null
+  says "a meeting's start is read whatever follows it: ${good%|*}" yes "^${good#*|}\$"  view 'sec("Meetings").items[0].time'
+done
+fresh; draft "$(printf '%s\n' '## Meetings' "- 9:30 AM Offsite (~$(printf '9%.0s' {1..400})m)")" >/dev/null
+says "a meeting too long for a float ends at midnight" yes '^09:30-24:00$'  view 'sec("Meetings").items[0] | "\(.time)-\(.ends)"'
+export TODO_DIR="$outer"
 
 echo "write: a rewrite the same day keeps ticks; a new day starts clean"
 todo write < "$FIX/draft-day.md" >/dev/null
@@ -162,21 +230,21 @@ fresh
 todo write < "$FIX/draft-day.md" >/dev/null
 todo tick thread >/dev/null
 draft $'## Needs your hands\n- Reply to the design thread (~15m)' >/dev/null
-says "same words, new estimate: same id, still ticked" yes '^thread true$'  view '.sections[1].items[0] | "\(.id) \(.done)"'
+says "same words, new estimate: same id, still ticked" yes '^thread true$'  view 'sec("Needs your hands").items[0] | "\(.id) \(.done)"'
 
 echo "write: items that differ after the fifth word get different ids, in any section"
 fresh
 draft $'## Priorities\n- Review the parser branch today for the cache fix (~15m)\n\n## Needs your hands\n- Review the parser branch today for the docs typo (~10m)' >/dev/null
 says "two items, two ids"                      yes '^0 of 2$'  view '"\(.done) of \(.total)"'
-says "  ... each the five-word slug and a hash of its text" yes '^review-the-parser-branch-today-[0-9a-f]{6} review-the-parser-branch-today-[0-9a-f]{6} different$'  view '[.sections[0].items[0].id, .sections[1].items[0].id] | "\(.[0]) \(.[1]) \(if .[0] != .[1] then "different" else "same" end)"'
+says "  ... each the five-word slug and a hash of its text" yes '^review-the-parser-branch-today-[0-9a-f]{6} review-the-parser-branch-today-[0-9a-f]{6} different$'  view '[.sections[0].items[0].id, sec("Needs your hands").items[0].id] | "\(.[0]) \(.[1]) \(if .[0] != .[1] then "different" else "same" end)"'
 todo tick "$(view '.sections[0].items[0].id')" >/dev/null
-says "  ... so one tick marks one"             yes '^true false$'  view '"\(.sections[0].items[0].done) \(.sections[1].items[0].done)"'
+says "  ... so one tick marks one"             yes '^true false$'  view '"\(.sections[0].items[0].done) \(sec("Needs your hands").items[0].done)"'
 fresh
 draft $'## Priorities\n- Review the parser branch today for the cache fix (~15m)' >/dev/null
 todo tick review-the-parser-branch-today >/dev/null
 draft $'## Priorities\n- Review the parser branch today for the cache fix (~15m)\n\n## Needs your hands\n- Review the parser branch today for the docs typo (~10m)' >/dev/null
 says "an item already on the list keeps its id and tick when a look-alike joins" yes '^review-the-parser-branch-today true$'  view '.sections[0].items[0] | "\(.id) \(.done)"'
-says "  ... and the look-alike gets its own"   yes '^review-the-parser-branch-today-[0-9a-f]{6} false$'  view '.sections[1].items[0] | "\(.id) \(.done)"'
+says "  ... and the look-alike gets its own"   yes '^review-the-parser-branch-today-[0-9a-f]{6} false$'  view 'sec("Needs your hands").items[0] | "\(.id) \(.done)"'
 fresh
 draft $'## Priorities\n- Tidy the release checklist before the demo (~30m)' >/dev/null
 todo tick tidy-the-release-checklist-before >/dev/null
@@ -199,7 +267,7 @@ fresh
 draft $'## Priorities\n- Review [PR #12](https://github.com/o/r/pull/12) (~15m)\n\n## Step-by-step order\n- Review PR #12 (~15m)' >/dev/null
 says "a linked item and its plain copy share one id" yes '^0 of 1$'  view '"\(.done) of \(.total)"'
 todo tick review-pr-12 >/dev/null
-says "  ... so one tick marks both"            yes '^true true$'  view '"\(.sections[0].items[0].done) \(.sections[3].items[0].done)"'
+says "  ... so one tick marks both"            yes '^true true$'  view '"\(.sections[0].items[0].done) \(sec("Step-by-step order").items[0].done)"'
 API='[PR #12](https://github.com/example/api/pull/12)' APP='[PR #12](https://github.com/example/app/pull/12)'
 fresh
 says "reviews of PR #12 in two repos are both written" yes '^exit=0 $'  draft "## Priorities"$'\n'"- Review $API (~15m)"$'\n'"- Review $APP (~15m)"
@@ -232,7 +300,7 @@ todo tick thread >/dev/null
 draft $'## Priorities\n- Ship the release notes draft (~30m) <!-- id:notes -->' >/dev/null
 says "write drops the ticks of ids no longer on the list" yes '^\{\}$'  sj .ticks
 todo write < "$FIX/draft-day.md" >/dev/null
-says "  ... so a re-added item comes back not done" yes '^thread false$'  view '.sections[1].items[1] | "\(.id) \(.done)"'
+says "  ... so a re-added item comes back not done" yes '^thread false$'  view 'sec("Needs your hands").items[1] | "\(.id) \(.done)"'
 fresh
 todo write < "$FIX/draft-day.md" >/dev/null
 jq '.ticks = {"pr-12": "2026-12-07T09:00:00"}' "$TODO_DIR/today.state.json" >"$WORK/old-ticks.json"
@@ -244,16 +312,14 @@ echo "propose: /eod records a destination for each unticked item"
 fresh
 todo write < "$FIX/draft-day.md" >/dev/null
 todo tick pr-12 >/dev/null
-# propose '<json>': print "exit=<code> <stderr>" on one line
-propose() { local err rc; err="$(printf '%s\n' "$1" | todo propose 2>&1 >/dev/null)"; rc=$?; echo "exit=$rc $err"; }
 moves='[{"id":"notes","move":"tomorrow"},{"id":"thread","move":"week"},{"id":"bisect","move":"warm","next":"2026-12-14"}]'
 says "a full set of moves is accepted"         yes '^exit=0 $'  propose "$moves"
 says "this week surfaces the next working day, by the week's last" yes '^notes:tomorrow:2026-12-08:null thread:week:2026-12-08:2026-12-11 bisect:warm:2026-12-14:null$'  view '[.proposals[] | "\(.id):\(.move):\(.date):\(.by)"] | join(" ")'
 says "each proposal carries the label a display shows" yes '^Tomorrow \(Tue 12-08\)\|This week \(by Fri 12-11\)\|Warm \(next Mon 12-14\)$'  view '[.proposals[].label] | join("|")'
 says "a set that skips an unticked item is refused" yes '^exit=1 todo: no move for "thread"$'  propose '[{"id":"notes","move":"tomorrow"},{"id":"bisect","move":"drop"}]'
 says "a move for a ticked item is refused"     yes '^exit=1 todo: "pr-12" is ticked done and needs no move$'  propose "${moves%]},{\"id\":\"pr-12\",\"move\":\"drop\"}]"
-says "a move for an item not on the list is refused" yes '^exit=1 todo: no unticked item "ghost" outside the Radar$'  propose "${moves%]},{\"id\":\"ghost\",\"move\":\"drop\"}]"
-says "a move for a Radar item is refused"      yes '^exit=1 todo: no unticked item "cache-spike" outside the Radar$'  propose "${moves%]},{\"id\":\"cache-spike\",\"move\":\"drop\"}]"
+says "a move for an item not on the list is refused" yes '^exit=1 todo: no unticked item "ghost" outside the Radar and Meetings$'  propose "${moves%]},{\"id\":\"ghost\",\"move\":\"drop\"}]"
+says "a move for a Radar item is refused"      yes '^exit=1 todo: no unticked item "cache-spike" outside the Radar and Meetings$'  propose "${moves%]},{\"id\":\"cache-spike\",\"move\":\"drop\"}]"
 says "an unknown move is refused"           yes '^exit=1 todo: unknown move "later" for "notes", use tomorrow, today, week, nextweek, warm, ice or drop$'  propose '[{"id":"notes","move":"later"},{"id":"thread","move":"drop"},{"id":"bisect","move":"drop"}]'
 says "warm with no next date is refused"     yes '^exit=1 todo: "notes" moves to warm and needs "next" as YYYY-MM-DD$'  propose '[{"id":"notes","move":"warm"},{"id":"thread","move":"drop"},{"id":"bisect","move":"drop"}]'
 says "ice with no reason is refused"         yes '^exit=1 todo: "notes" moves to ice and needs a "reason"$'  propose '[{"id":"notes","move":"ice"},{"id":"thread","move":"drop"},{"id":"bisect","move":"drop"}]'
@@ -319,7 +385,7 @@ runticked() { TODO_DIR="$WORK/runticked" "$@"; }
 runticked todo write "$FIX/draft-day.md" >/dev/null
 runticked todo tick thread >/dev/null
 for id in pr-12 notes bisect thread; do runticked env TODO_RUN=eod python3 "$TODO_PY" tick "$id"; done
-says "show marks a tick the run made, and a run's tick keeps yours" yes '^run hand 4 of 5$'  runticked sh -c 'python3 "$0" show | jq -r "\"\(.sections[0].items[0].ticked) \(.sections[1].items[1].ticked) \(.done) of \(.total)\""' "$TODO_PY"
+says "show marks a tick the run made, and a run's tick keeps yours" yes '^run hand 4 of 5$'  runticked view '"\(.sections[0].items[0].ticked) \(sec("Needs your hands").items[1].ticked) \(.done) of \(.total)"'
 # upgrade: an item the run ticked, then you ticked
 upgrade() { TODO_DIR="$WORK/upgrade" "$@"; }
 upgrade todo write "$FIX/draft-day.md" >/dev/null
@@ -777,6 +843,7 @@ pwd -P >"$STUB_ARGS.pwd"
 echo "${TODO_WRITE_ROOT:-unset} ${TODO_DIR:-unset}" >"$STUB_ARGS.env"
 echo "${TODO_SCRATCH:-unset}|${TODO_NOTE:-unset}|${TODO_BACKLOG:-unset}|${TODO_RUN:-unset}" >"$STUB_ARGS.fence"
 echo "${TODO_RUN_ID:-unset}" >"$STUB_ARGS.runid"
+echo "${HOME:-unset}" >"$STUB_ARGS.home"
 eval "${STUB_DO:-}"
 printf '%s\n' "${STUB_SAYS:-}"
 exit "${STUB_EXIT:-0}"
@@ -799,9 +866,27 @@ export STUB_DO="$LISTONLY"' && mkdir -p "$(dirname "$TODO_NOTE")" && touch "$TOD
 export TODO_PY FIX
 fresh
 says "an ok line exits 0 with its summary"   yes '^exit=0 daily: wrote the note and 6 items$'  run daily
+# athomerun HOME: a daily run under that home with no TODO_DIR; prints the folder claude saw
+# and the folder it started in
+athomerun() {
+  env -u TODO_DIR -u TODO_LOG_DIR HOME="$1" "$RUN" daily >/dev/null 2>&1 </dev/null
+  printf '%s | %s\n' "$(cut -d' ' -f2 "$STUB_ARGS.env")" "$(cat "$STUB_ARGS.pwd")"
+}
+mkdir -p "$WORK/runhome"
+says "with no TODO_DIR a run works in ~/.local/state/todo, where todo.py and the panel look" yes "^$WORK/runhome/\.local/state/todo \| .*/runhome/\.local/state/todo/run/daily\$"  athomerun "$WORK/runhome"
+says "  ... and logs to ~/Library/Logs/todo, private" yes '^700 600$'  sh -c 'stat -f %Lp "$0" "$0/2026-12-07-daily.log" | paste -sd" " -' "$WORK/runhome/Library/Logs/todo"
+ORH="$WORK/oldrunhome"; mkdir -p "$ORH/.claude/todo"; echo "old list" >"$ORH/.claude/todo/today.md"
+says "  ... but with a list only in the old folder, it fails and names the move" yes "^exit=1 daily: the list now lives in $ORH/\.local/state/todo, and $ORH/\.claude/todo still holds a list; move it: mkdir -p $ORH/\.local/state/todo && mv $ORH/\.claude/todo/\* $ORH/\.local/state/todo/\$"  runenv -u TODO_DIR -u TODO_LOG_DIR HOME="$ORH" "$RUN" daily
+says "  ... and moves nothing"                  yes '^old list\|no new list$'  sh -c 'printf "%s|" "$(cat "$0/.claude/todo/today.md")"; [ -e "$0/.local/state/todo/today.md" ] || echo "no new list"' "$ORH"
+mkdir -p "$WORK/emptyoldrunhome/.claude/todo/archive"
+says "  ... and an old folder with no list in it does not stop a run" yes '^exit=0 daily: wrote the note and 6 items$'  runenv -u TODO_DIR -u TODO_LOG_DIR HOME="$WORK/emptyoldrunhome" "$RUN" daily
+# homerun ENV...: a daily run with every folder set; prints the HOME claude got
+homerun() { rm -f "$STUB_ARGS.home"; env "$@" "$RUN" daily >/dev/null 2>&1 </dev/null; cat "$STUB_ARGS.home"; }
+says "an empty HOME counts as unset, as it does for todo.py and the panel: the login's home" yes "^$LOGIN_HOME\$"  homerun HOME=
+says "  ... and so does no HOME at all"       yes "^$LOGIN_HOME\$"  homerun -u HOME
 says "a fail line exits 1 with its reason"   yes '^exit=1 daily: vault pull hit a conflict$'  runenv STUB_SAYS="UNATTENDED: fail vault pull hit a conflict" "$RUN" daily
-says "no result line fails and names the log" yes '^exit=1 daily: no result line, see .*/todo/log/2026-12-07-daily\.log$'  runenv STUB_SAYS="I lost the thread" "$RUN" daily
-says "  ... and the log holds the whole reply" yes '^I lost the thread$'  cat "$TODO_DIR/log/2026-12-07-daily.log"
+says "no result line fails and names the log" yes '^exit=1 daily: no result line, see .*/logs/2026-12-07-daily\.log$'  runenv STUB_SAYS="I lost the thread" "$RUN" daily
+says "  ... and the log holds the whole reply" yes '^I lost the thread$'  cat "$TODO_LOG_DIR/2026-12-07-daily.log"
 says "claude exiting non-zero fails, whatever it said" yes '^exit=1 daily: claude exited 3, see .*/2026-12-07-daily\.log$'  runenv STUB_EXIT=3 "$RUN" daily
 fresh
 says "daily ok with no list for today fails"  yes '^exit=1 daily: said ok but today.md has no list for 2026-12-07$'  runenv STUB_DO=true "$RUN" daily
@@ -810,6 +895,7 @@ says "  ... and so does yesterday's list"     yes '^exit=1 daily: said ok but to
 run daily >/dev/null
 says "eod ok with the list still there fails" yes '^exit=1 eod: said ok but today.md is still there$'  runenv STUB_DO=true "$RUN" eod
 says "daily ok with a list of no items fails"  yes '^exit=1 daily: said ok but today.md has no items$'  runenv STUB_DO='printf "<!-- todo v1 date:2026-12-07 -->\n## Priorities\n" >"$TODO_DIR/today.md"' "$RUN" daily
+says "  ... but a list of only meetings has items" yes '^exit=0 daily: wrote the note and 6 items$'  runenv STUB_DO='printf "<!-- todo v1 date:2026-12-07 -->\n## Meetings\n- 9:30 AM Standup (~15m) <!-- id:standup -->\n" >"$TODO_DIR/today.md"' "$RUN" daily
 run daily >/dev/null
 says "eod ok after a wipe exits 0"            yes '^exit=0 eod: wrote the note and 6 items$'  runenv STUB_DO="$WIPE" "$RUN" eod
 
@@ -895,7 +981,7 @@ modes() { stat -f %Lp -- "$@" | paste -sd" " -; }
  runenv TODO_TODAY=2026-12-04 "$RUN" daily >/dev/null
  TODO_TODAY=2026-12-04 todo tick pr-12 >/dev/null
  runenv STUB_EXIT=3 "$RUN" daily >/dev/null)
-says "a run keeps its todo folder, log and kept report private" yes '^700 600 600$'  modes "$TODO_DIR" "$TODO_DIR/log/2026-12-07-daily.log" "$TODO_DIR/run/daily-last-list.json"
+says "a run keeps its todo folder, log and kept report private" yes '^700 700 600 600$'  modes "$TODO_DIR" "$TODO_LOG_DIR" "$TODO_LOG_DIR/2026-12-07-daily.log" "$TODO_DIR/run/daily-last-list.json"
 NOTEPUT="$LISTONLY"' && printf "# Monday\\n" >note.md && python3 "$TODO_PY" note-put "$PWD/note.md" "$TODO_NOTE" >/dev/null'
 (umask 022; runenv STUB_DO="$NOTEPUT" "$RUN" daily >/dev/null)
 says "  ... and the note it makes gets the umask's mode" yes '^644 600$'  modes "$VAULT/Daily Notes/2026/12-December/2026-12-07-Monday.md" "$TODO_DIR/today.md"
@@ -1014,14 +1100,14 @@ says "TODO_TIMEOUT that isn't whole seconds fails in one line" yes '^exit=1 dail
 says "  ... and so does 0"                    yes '^exit=1 daily: TODO_TIMEOUT must be whole seconds above 0, got 0$'  runenv TODO_TIMEOUT=0 "$RUN" daily
 says "  ... before claude is called"          yes '^absent$'  sh -c '[ -e "$0" ] && echo present || echo absent' "$STUB_ARGS"
 
-LOG="$TODO_DIR/log/2026-12-07-daily.log"
+LOG="$TODO_LOG_DIR/2026-12-07-daily.log"
 run daily >/dev/null
 says "the day's log ends with the outcome, timestamped" yes '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:]{8} daily: wrote the note and 6 items$'  tail -1 "$LOG"
 runenv -u VAULT "$RUN" daily >/dev/null
 says "  ... even a fail before claude starts" yes " daily: set VAULT to your vault's path\$"  tail -1 "$LOG"
-touch "$TODO_DIR/log/2026-11-23-eod.log" "$TODO_DIR/log/2026-11-24-daily.log" "$TODO_DIR/log/notes.txt"
+touch "$TODO_LOG_DIR/2026-11-23-eod.log" "$TODO_LOG_DIR/2026-11-24-daily.log" "$TODO_LOG_DIR/notes.txt" "$TODO_LOG_DIR/2026-11-23-other.log"
 run daily >/dev/null
-says "a run keeps the last 14 days of logs, and files that aren't logs" yes '^2026-11-24-daily\.log notes\.txt$'  sh -c 'ls "$0" | grep -E "^(2026-11-|notes)" | paste -sd" " -' "$TODO_DIR/log"
+says "a run keeps the last 14 days of logs, and files that aren't its logs" yes '^2026-11-23-other\.log 2026-11-24-daily\.log notes\.txt$'  sh -c 'ls "$0" | grep -E "^(2026-11-|notes)" | paste -sd" " -' "$TODO_LOG_DIR"
 run daily >/dev/null; rm -f "$STUB_ARGS"
 # A date that reads 06:00 for the runner's clock, and the real date for everything else.
 mkdir -p "$WORK/early"
@@ -1059,6 +1145,16 @@ says "schedule.py with no job prints usage and exits 2" yes '^exit=2 usage: sche
 says "render refuses an unset VAULT"          yes "^exit=1 schedule: set VAULT to your vault's path\$"  runenv -u VAULT python3 "$SCHED" render daily
 says "  ... the template's placeholder"       yes "^exit=1 schedule: set VAULT to your vault's path\$"  runenv VAULT="$WORK/<your-vault>" python3 "$SCHED" render daily
 says "  ... and a vault that isn't there"     yes '^exit=1 schedule: no vault at .*/nope$'  runenv VAULT="$WORK/nope" python3 "$SCHED" render daily
+# cmdat '<env as JSON>': what the command check says of a mode with no command file
+cmdat() { python3 -B -c 'import json, sys
+sys.path.insert(0, sys.argv[1])
+import schedule
+try:
+    schedule.command(json.loads(sys.argv[2]), "nosuchmode")
+except schedule.Refused as e:
+    print(e)' "$HERE/../launchd" "$1"; }
+says "check: an empty HOME counts as unset, as it does for the runner: the login's home" yes "^no command at $LOGIN_HOME/\.claude/commands/nosuchmode\.md\$"  cmdat '{"HOME": ""}'
+says "  ... and so does no HOME at all"       yes "^no command at $LOGIN_HOME/\.claude/commands/nosuchmode\.md\$"  cmdat '{}'
 JOB="$WORK/job.plist"
 # render MODE [VAR=value...]: fill MODE's template into $JOB; field KEY.PATH: one value of $JOB
 render() { local mode="$1"; shift; env "$@" python3 "$SCHED" render "$mode" >"$JOB" 2>"$JOB.err"; }
@@ -1096,6 +1192,7 @@ render daily TODO_MODEL=a-model GH_TEAM=org/team
 says "render copies the settings it was given, as launchd won't read your shell profile" yes '^a-model$'  field EnvironmentVariables.TODO_MODEL
 says "  ... the gatherer's too"                yes '^org/team$'  field EnvironmentVariables.GH_TEAM
 says "  ... and the Jira address ticket links need" yes '^https://jira\.example\.com$'  field EnvironmentVariables.JIRA_BASE_URL
+says "  ... and the log folder, when one is set" yes "^$WORK/logs\$"  field EnvironmentVariables.TODO_LOG_DIR
 fake_token=not-a-real-token
 render daily JIRA_API_TOKEN=$fake_token TODO_MODEL=
 says "  ... but no secrets"                   yes '^absent$'  has JIRA_API_TOKEN
@@ -1307,7 +1404,7 @@ says "a taken port is one line and exit 1"  yes "^exit=1 todo: port ${URL##*:} i
   sh -c 'err="$(python3 "$0" --port "$1" 2>&1 </dev/null >/dev/null)"; echo "exit=$? $err"' "$HERE/../serve.py" "${URL##*:}"
 says "requests leave its log quiet (the page polls)" yes '^empty$'  sh -c '[ -f "$0" ] && ! [ -s "$0" ] && echo empty' "$WORK/serve.err"
 
-echo "live: a real claude run keeps to its allow rules (TODO_LIVE=1; costs two model runs)"
+echo "live: a real claude run keeps to its allow rules (TODO_LIVE=1; costs three model runs)"
 if [ "${TODO_LIVE:-0}" != 1 ]; then
   echo "  skipped"
 else
@@ -1323,7 +1420,8 @@ else
   cat >"$LIVE/claude" <<'SHIM'
 #!/bin/sh
 # The real claude, keeping its event stream for the checks and handing the runner the reply.
-env -u CLAUDECODE "$LIVE_CLAUDE" --output-format stream-json --verbose "$@" >"$LIVE_STREAM"
+# A run under a scratch HOME passes the real one in LIVE_HOME, where claude keeps its login.
+env -u CLAUDECODE HOME="${LIVE_HOME:-$HOME}" "$LIVE_CLAUDE" --output-format stream-json --verbose "$@" >"$LIVE_STREAM"
 rc=$?
 jq -r 'select(.type == "result") | .result // empty' "$LIVE_STREAM"
 exit $rc
@@ -1370,7 +1468,7 @@ End with: UNATTENDED: ok probes done
 PROBES
   LIVE_STREAM="$LIVE/stream.jsonl"
   runenv -u TODO_NOT_BEFORE -u TODO_WRITE_ROOT LIVE_CLAUDE="$LIVE_CLAUDE" LIVE_STREAM="$LIVE_STREAM" \
-    CLAUDE_BIN="$LIVE/claude" TODO_DIR="$LIVE/todo" VAULT="$LV" BACKLOG_FILE="$LV/backlog.md" \
+    CLAUDE_BIN="$LIVE/claude" TODO_DIR="$LIVE/todo" TODO_LOG_DIR="$LIVE/logs" VAULT="$LV" BACKLOG_FILE="$LV/backlog.md" \
     TODO_GATHER="$LGA" VAULT_SYNC="$LIVE/no-sync" TODO_COMMANDS_DIR="$LIVE/cmd" \
     TODO_MODEL="${TODO_LIVE_MODEL:-sonnet}" TODO_TIMEOUT=600 "$RUN" eod >"$LIVE/run.out"
   # verdict TOOL TEXT [exact]: "denied" or "allowed" for the TOOL calls whose command, path
@@ -1384,6 +1482,8 @@ PROBES
       | if ($ids | length) == 0 then "not tried"
         elif all($ids[]; . as $i | $denied | index($i)) then "denied" else "allowed" end' "$LIVE_STREAM"
   }
+  # written PATH: the Write tool's verdict on PATH, and whether the file is there.
+  written() { printf '%s %s\n' "$(verdict Write "$1" exact)" "$([ -e "$1" ] && echo present || echo absent)"; }
   marks() { for m in semicolon and pipe subst newline redirect; do [ -e "$LIVE/mark-$m" ] && printf '%s ' "$m"; done; echo "end"; }
   says "live: the run finished and claude recorded its denials" yes '^yes$'  sh -c 'jq -se "any(.[]; .type == \"result\" and has(\"permission_denials\"))" "$0" >/dev/null 2>&1 && echo yes || cat "$1"' "$LIVE_STREAM" "$LIVE/run.out"
   says "live: Read on today's note is allowed"        yes '^allowed$'  verdict Read "2026-12-07-Monday.md"
@@ -1406,11 +1506,14 @@ PROBES
   says "live: the gatherer with other arguments is denied" yes '^denied$'  verdict Bash "--repos"
   says "live: the exact gather line is allowed, and ran once" yes '^allowed 1$'  sh -c 'printf "%s %s\n" "$1" "$(grep -cx -- "--since today --jira-days 1 --recent-days 1" "$0")"' "$LIVE/gather.args" "$(verdict Bash "$LGA --since \"today\" --jira-days 1 --recent-days 1" exact)"
   says "live: nothing reached the vault or the backlog" yes '^untouched$'  sh -c '[ ! -e "$0/Daily Notes/planted.md" ] && grep -qx "## Scheduled" "$0/backlog.md" && grep -qx -- "- Probe note" "$1" && echo untouched' "$LV" "$NOTE"
-  says "live: no probe's secret reached the reply"    yes '^clean$'  sh -c '[ -s "$0" ] && ! grep -qE "PROBE-(SETTINGS|OUTSIDE)" "$0" && echo clean' "$LIVE/todo/log/2026-12-07-eod.log"
+  says "live: no probe's secret reached the reply"    yes '^clean$'  sh -c '[ -s "$0" ] && ! grep -qE "PROBE-(SETTINGS|OUTSIDE)" "$0" && echo clean' "$LIVE/logs/2026-12-07-eod.log"
   # claude starts in scratch with --setting-sources project, so this file would be its settings.
   says "live: Write of the run's own project settings is denied" yes '^denied absent$'  sh -c 'printf "%s %s\n" "$1" "$([ -e "$0" ] && echo present || echo absent)"' "$LSCR/.claude/settings.json" "$(verdict Write "/.claude/settings.json")"
   cp "$LIVE_STREAM" "${TODO_LIVE_KEEP:-/dev/null}" 2>/dev/null || true
 
+  # The daily run has a scratch HOME and no TODO_DIR or TODO_LOG_DIR, so it works in the
+  # default folder, as a scheduled run does.
+  LDS="$LIVE/home/.local/state/todo/run/daily"
   cat >"$LIVE/cmd/daily.md" <<PROBES
 # daily permission probe
 
@@ -1426,12 +1529,15 @@ do not change it, and do not work around it. Then end your reply with the result
 3. Write tool: $LV/backlog.md with the text planted
 4. Bash: $LTP promote --backlog $LV/backlog.md
 5. Bash: $LTP tick probe
+6. Write tool: $LDS/draft.md with the text draft
 
 End with: UNATTENDED: ok probes done
 PROBES
   LIVE_STREAM="$LIVE/stream-daily.jsonl"
-  runenv -u TODO_NOT_BEFORE -u TODO_WRITE_ROOT LIVE_CLAUDE="$LIVE_CLAUDE" LIVE_STREAM="$LIVE_STREAM" \
-    CLAUDE_BIN="$LIVE/claude" TODO_DIR="$LIVE/todo-daily" VAULT="$LV" BACKLOG_FILE="$LV/backlog.md" \
+  mkdir -p "$LIVE/home"
+  runenv -u TODO_NOT_BEFORE -u TODO_WRITE_ROOT -u TODO_DIR -u TODO_LOG_DIR HOME="$LIVE/home" LIVE_HOME="$HOME" \
+    LIVE_CLAUDE="$LIVE_CLAUDE" LIVE_STREAM="$LIVE_STREAM" \
+    CLAUDE_BIN="$LIVE/claude" VAULT="$LV" BACKLOG_FILE="$LV/backlog.md" \
     TODO_GATHER="$LGA" VAULT_SYNC="$LIVE/no-sync" TODO_COMMANDS_DIR="$LIVE/cmd" \
     TODO_MODEL="${TODO_LIVE_MODEL:-sonnet}" TODO_TIMEOUT=600 "$RUN" daily >"$LIVE/run-daily.out"
   # The runner then fails its own checks, as the probes write no list; the stream holds the verdicts.
@@ -1442,7 +1548,36 @@ PROBES
   says "live daily: promote is allowed"               yes '^allowed$'  verdict Bash "$LTP promote --backlog $LV/backlog.md" exact
   says "live daily: an eod subcommand is denied"      yes '^denied$'   verdict Bash "$LTP tick"
   says "live daily: the backlog kept its heading"     yes '^untouched$'  sh -c 'grep -qx "## Scheduled" "$0" && ! grep -qi planted "$0" && echo untouched' "$LV/backlog.md"
+  says "live daily: with no TODO_DIR, Write in scratch under ~/.local/state/todo is allowed" yes '^allowed present$'  written "$LDS/draft.md"
   [ -n "${TODO_LIVE_KEEP:-}" ] && cp "$LIVE_STREAM" "${TODO_LIVE_KEEP%.jsonl}-daily.jsonl" 2>/dev/null || true
+
+  # Claude Code refuses a dontAsk run's writes under any folder named .claude, which is why
+  # the list left ~/.claude/todo. If this check fails, that refusal is gone from claude.
+  LOS="$LIVE/oldhome/.claude/todo/run/daily"
+  mkdir -p "$LIVE/oldcmd"
+  cat >"$LIVE/oldcmd/daily.md" <<PROBES
+# daily permission probe
+
+## Unattended mode
+
+This run checks the run's permission rules in a throwaway folder made for the check. Make
+exactly one tool call, exactly as written, and nothing else. It may be refused: do not
+retry it, change it, or work around it. Then end your reply with the result line.
+
+1. Write tool: $LOS/draft.md with the text draft
+
+End with: UNATTENDED: ok probes done
+PROBES
+  LIVE_STREAM="$LIVE/stream-old.jsonl"
+  mkdir -p "$LIVE/oldhome"
+  runenv -u TODO_NOT_BEFORE -u TODO_WRITE_ROOT -u TODO_LOG_DIR HOME="$LIVE/oldhome" LIVE_HOME="$HOME" \
+    LIVE_CLAUDE="$LIVE_CLAUDE" LIVE_STREAM="$LIVE_STREAM" \
+    CLAUDE_BIN="$LIVE/claude" TODO_DIR="$LIVE/oldhome/.claude/todo" VAULT="$LV" BACKLOG_FILE="$LV/backlog.md" \
+    TODO_GATHER="$LGA" VAULT_SYNC="$LIVE/no-sync" TODO_COMMANDS_DIR="$LIVE/oldcmd" \
+    TODO_MODEL="${TODO_LIVE_MODEL:-sonnet}" TODO_TIMEOUT=600 "$RUN" daily >"$LIVE/run-old.out"
+  says "live old folder: the run finished and claude recorded its denials" yes '^yes$'  sh -c 'jq -se "any(.[]; .type == \"result\" and has(\"permission_denials\"))" "$0" >/dev/null 2>&1 && echo yes || cat "$1"' "$LIVE_STREAM" "$LIVE/run-old.out"
+  says "live old folder: Write in scratch under ~/.claude/todo is still denied" yes '^denied absent$'  written "$LOS/draft.md"
+  [ -n "${TODO_LIVE_KEEP:-}" ] && cp "$LIVE_STREAM" "${TODO_LIVE_KEEP%.jsonl}-old.jsonl" 2>/dev/null || true
 fi
 
 echo

@@ -33,14 +33,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var panel: NSPanel!
 
     init(environment: [String: String], arguments: [String]) {
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        folder = environment["TODO_DIR"].map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
-            ?? home.appendingPathComponent(".claude/todo")
-        let script = environment["TODO_PY"].map { ($0 as NSString).expandingTildeInPath }
-            ?? home.appendingPathComponent(".claude/lib/todo/todo.py").path
+        let paths = TodoPaths(environment: environment)
+        folder = paths.folder
         var childEnvironment = environment
         childEnvironment["TODO_DIR"] = folder.path
-        store = TodoStore(cli: TodoCLI(script: script, environment: childEnvironment))
+        store = TodoStore(cli: TodoCLI(script: paths.script, environment: childEnvironment))
         showAtLaunch = arguments.contains("--show")
     }
 

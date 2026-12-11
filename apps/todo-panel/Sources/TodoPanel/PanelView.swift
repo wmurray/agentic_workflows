@@ -120,11 +120,39 @@ private struct SectionView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             SectionTitle(text: section.name)
-            let numbered = section.name == "Step-by-step order"
-            ForEach(Array(section.items.enumerated()), id: \.element.id) { index, item in
-                ItemRow(item: item, number: numbered ? index + 1 : nil, store: store)
+            if section.ticks {
+                let numbered = section.name == "Step-by-step order"
+                ForEach(Array(section.items.enumerated()), id: \.element.id) { index, item in
+                    ItemRow(item: item, number: numbered ? index + 1 : nil, store: store)
+                }
+            } else {
+                // Redrawn each minute, so a meeting goes quiet when it ends.
+                TimelineView(.everyMinute) { context in
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(section.items, id: \.id) { item in
+                            MeetingRow(item: item, passed: store.view?.passed(item, now: context.date) ?? false)
+                        }
+                    }
+                }
             }
         }
+    }
+}
+
+/// A meeting: no tick box, and dimmed once it has ended.
+private struct MeetingRow: View {
+    let item: TodoView.Item
+    let passed: Bool
+
+    var body: some View {
+        let text = ItemText(item.text)
+        VStack(alignment: .leading, spacing: 3) {
+            Words(text: text, done: false)
+            if let estimate = text.estimate { Chip(text: "~\(estimate)") }
+        }
+        .opacity(passed ? 0.45 : 1)
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(passed ? "Over" : "")
     }
 }
 
