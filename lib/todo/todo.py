@@ -355,7 +355,8 @@ def cmd_write(args):
         # Without a run, it plans what a promote pulled that day.
         if (isinstance(record, dict) and record.get("run") == run
                 and (run or record.get("date") == today().isoformat())):
-            record["written"] = True
+            # Dated by the list, so a later run that day, which writes it again, plans them too.
+            record["written"], record["date"] = True, today().isoformat()
     print(list_path())
     return 0
 
@@ -773,7 +774,9 @@ def read_kept():
             kept = json.load(f)
     except (OSError, ValueError):
         return None
-    if isinstance(kept, dict) and all(isinstance(kept.get(key), list) for key in REPORT_LISTS):
+    if isinstance(kept, dict) and all(isinstance(kept.get(key), list)
+                                      and all(isinstance(entry, str) for entry in kept[key])
+                                      for key in REPORT_LISTS):
         return kept
     return None
 
@@ -910,7 +913,7 @@ def cmd_apply(args):
         for proposal in due:
             placed = list(lines)
             n = file_under(placed, MOVE_SECTION[proposal["choice"]["move"]], proposal["line"])
-            reason = active_reason(proposal["line"], clean(proposal["line"]) and n - 1 not in html_open(placed))
+            reason = active_reason(proposal["line"], n in inert_lines(placed))
             if reason:
                 # Back to unclicked, so it shows again, with why, and a click on drop clears it.
                 proposal["skipped"] = f"its line has text Obsidian {reason[0]}"
@@ -959,16 +962,16 @@ def recurring_due(every, last, day):
 def promoted(lines, day):
     """The backlog with due Scheduled lines removed and due Recurring lines' (last:) set
     to day, and what that pulled. Every other byte stays. A due line with indented lines
-    under it stays too, since removing it would leave them under the line above: it is
-    printed as held."""
+    under it, past any blank ones, stays too, since removing it would leave them under the
+    line above: it is printed as held."""
     out = {"scheduled": [], "recurring": [], "held": []}
     drop, bump = set(), {}
     for n in section_span(lines, "Scheduled") or ():
         m = SCHEDULED_RE.fullmatch(lines[n].rstrip())
         if m and is_date(m.group(1)) and m.group(1) <= day.isoformat():
             item = {"date": m.group(1), "text": m.group(2)}
-            nxt = lines[n + 1] if n + 1 < len(lines) else ""
-            if nxt[:1] in (" ", "\t") and nxt.strip():
+            nxt = next((line for line in lines[n + 1:] if line.strip()), "")
+            if nxt[:1] in (" ", "\t"):
                 out["held"].append(item)
             else:
                 drop.add(n)
@@ -1227,25 +1230,26 @@ def running_lines(lines, allow=False):
 
 
 def active_line(old, new):
-    """The refusal for a new note that adds a line Obsidian would run or load, or that
-    puts a line inside a block it runs, or None. Lines already there may stay, and so may
-    the template's Dataview blocks. The old note's are counted as running, so a line put
-    inside one is caught."""
+    """The refusal for a new note that adds lines Obsidian would run or load, or that
+    puts lines inside a block it runs, one line of it for each, or None. Lines already
+    there may stay, and so may the template's Dataview blocks. The old note's are counted
+    as running, so a line put inside one is caught."""
     old_lines, new_lines = old.split("\n"), new.split("\n")
     old_running, _ = running_lines(old_lines)
     new_running, allowed = running_lines(new_lines, allow=True)
     inert = inert_lines(new_lines)
     added = collections.Counter(map(note_key, new_lines)) - collections.Counter(map(note_key, old_lines))
+    out = {}
     for n, line in enumerate(new_lines):
         if n not in allowed and added[note_key(line)]:
             reason = active_reason(line, n in inert)
             if reason:
-                return f"the new note adds a line {described(reason)}: {line.rstrip()}"
+                out.setdefault(line.rstrip(), f"the new note adds a line {described(reason)}: {line.rstrip()}")
     grew = new_running - old_running
     for n, line in enumerate(new_lines):
         if n not in allowed and grew[note_key(line)]:
-            return f"the new note puts a line inside a block Obsidian would run: {line.rstrip()}"
-    return None
+            out.setdefault(line.rstrip(), f"the new note puts a line inside a block Obsidian would run: {line.rstrip()}")
+    return "\n".join(out.values()) or None
 
 
 def plain_note(path):

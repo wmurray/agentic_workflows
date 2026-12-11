@@ -194,11 +194,13 @@ until the next click. A line counts as inside an HTML block, such as a comment o
 only where that block is still open.
 
 `promote` removes only the Scheduled lines it prints and changes only the `(last:)` dates
-of the Recurring lines it prints. A due Scheduled line with indented lines under it
-stays, since removing it would move them under the line above; `promote` prints it under
-`held` for a person to move. It keeps what it pulled in the sidecar before writing, until
-the same run writes a list, so a `promote` after a failed run, the same day or a later one,
-prints those items again. The runner gives each run a `TODO_RUN_ID`; without one, a list
+of the Recurring lines it prints. A due Scheduled line with indented lines under it,
+even past a blank line, stays, since removing it would move them under the line above;
+`promote` prints it under `held`, and `/daily` adds a line under Needs your hands to move
+it by hand. It keeps what it pulled in the sidecar before writing, until the same run
+writes a list, so a `promote` after a failed run, the same day or a later one, prints those
+items again. A list dates them to its own day, so a later run that day, which writes that
+list again, gets them too. The runner gives each run a `TODO_RUN_ID`; without one, a list
 written the day of the `promote` plans what it pulled.
 
 ## Moves
@@ -303,11 +305,11 @@ which is `<` followed by a letter, `!`, `?` or `/`; an HTML entity; and a link r
 definition. A line added inside a block Obsidian would run is refused too, in a callout or
 a list as well, except the two Dataview blocks `daily.md`'s template puts in each new note,
 exactly as written there. A note with a line break other than LF is refused. The refusal
-names the line and, where there is one, the rewrite that passes. `write`, `propose` and
-`apply` hold items, reasons and backlog lines to the same rules, since those reach notes
-and the backlog. This is a denylist, so it is best effort. The settings that close these
-paths for good are Obsidian's: turn off Dataview's inline queries and JavaScript queries,
-and Templater's trigger on new files.
+names each such line and, where there is one, the rewrite that passes. `write`, `propose`
+and `apply` hold items, reasons and backlog lines to the same rules, since those reach
+notes and the backlog. This is a denylist, so it is best effort. The settings that close
+these paths for good are Obsidian's: turn off Dataview's inline queries and JavaScript
+queries, and Templater's trigger on new files.
 
 Known limits:
 
@@ -323,6 +325,9 @@ Known limits:
   backtick and `=`. `==` passes, for highlights and setext headings.
 - A fence in a quote inside a list item (``- > ```dataview``) is not tracked as a block, so
   a line added inside one the note already has is not refused. A new line like that is.
+- Each new line is checked alone, so a new line that ends in an open backtick, put just
+  above a line already in the note that starts with `=`, can make an inline query of the
+  two.
 
 `TODO_WRITE_ROOT`, when set, fences `note-put`, `apply` and `promote` to one folder. The runner sets
 it to the vault, so a run with a temp vault cannot reach a real one.

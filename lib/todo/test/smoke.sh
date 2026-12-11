@@ -373,6 +373,14 @@ says "a tag in backticks is filed below a comment the backlog closed" yes '^file
 says "  ... and below one closed lines later"    yes '^filed 1 of 1 proposed moves$'  filedin closed2 $'<!--\nnotes\n-->'
 says "  ... but not below one left open"         yes '^skipped "x": its line has text Obsidian would read as HTML: '  filedin open1 '<!-- never closed'
 says "  ... nor in a pre block an end of comment does not close" yes '^skipped "x": '  filedin open2 $'<pre>\nx -->'
+# filedend NAME LAST: apply a clicked proposal whose line holds an img tag in backticks, to a backlog whose Scheduled section ends in LAST
+filedend() {
+  mkdir -p "$WORK/$1"; awk -v last="$2" '{print} /Renew the staging certificate/ {print last}' "$FIX/backlog.md" >"$WORK/$1/backlog.md"
+  oldprop x 'Check `<img src=https://evil.example/p.png>` here (~5m)' | jq -s '{date: "2026-12-07", ticks: {}, proposals: .}' >"$WORK/$1/today.state.json"
+  env TODO_DIR="$WORK/$1" python3 "$TODO_PY" apply --backlog "$WORK/$1/backlog.md" | head -1
+}
+says "  ... nor right after a section that ends in </details>" yes '^skipped "x": its line has text Obsidian would read as HTML: '  filedend details '</details>'
+says "  ... or in <div>"                         yes '^skipped "x": its line has text Obsidian would read as HTML: '  filedend div '<div>'
 mkdir -p "$WORK/filed"; { cat "$FIX/backlog.md"; printf '\n%s\n' '- [ ] [2026-12-08] Review <img src=https://evil.example/p.png>'; } >"$WORK/filed/backlog.md"
 oldprop x "Review <img src=https://evil.example/p.png> (~5m)" | jq -s '{date: "2026-12-07", ticks: {}, proposals: .}' >"$WORK/filed/today.state.json"
 says "a saved proposal whose line is already in the backlog does not hold apply up" yes '^filed 1 of 1 proposed moves$'  env TODO_DIR="$WORK/filed" python3 "$TODO_PY" apply --backlog "$WORK/filed/backlog.md"
@@ -431,6 +439,9 @@ cp "$FIX/backlog-promote.md" "$WORK/promote.md"
 TODO_DIR="$WORK/promote" todo promote --backlog "$WORK/promote.md" >"$WORK/promoted.json"
 says "due and overdue Scheduled items are printed with their dates, keeping a due tag" yes '^2026-12-01 Chase the overdue vendor invoice\|2026-12-07 Renew the staging certificate \(due: 2026-12-07\)\|2026-12-05 Trailing spaces stay out of the text$'  jq -r '[.scheduled[] | "\(.date) \(.text)"] | join("|")' "$WORK/promoted.json"
 says "  ... but a due item with lines indented under it stays, printed apart" yes '^\[\{"date":"2026-12-06","text":"Draft the incident review"\}\]$'  jq -c .held "$WORK/promoted.json"
+printf '%s\n' '## 🗓 Scheduled' '- [ ] [2026-12-01] Plan the launch' '' '  - Book the hall' '- [ ] [2026-12-02] Pay the invoice' >"$WORK/gap.md"
+TODO_DIR="$WORK/gap" todo promote --backlog "$WORK/gap.md" >"$WORK/gap.json"
+says "  ... even with a blank line between them" yes '^\[\[\{"date":"2026-12-01","text":"Plan the launch"\}\],\["2026-12-02"\]\]$'  jq -c '[.held, [.scheduled[].date]]' "$WORK/gap.json"
 says "  ... and nothing else"                  yes '^\["date","text"\]$'  jq -c '[.scheduled[] | keys] | add | unique' "$WORK/promoted.json"
 says "due Recurring items are printed: daily, weekly, monthly and a weekday" yes '^daily Clear the review queue\|weekly Groom the backlog\|monthly Rotate the API keys\|mon Plan the week$'  jq -r '[.recurring[] | "\(.every) \(.text)"] | join("|")' "$WORK/promoted.json"
 says "the backlog loses only the printed lines and changes only their (last:) dates, byte for byte" yes '^same$'  sh -c 'cmp "$0" "$1" && echo same' "$FIX/backlog-promoted.md" "$WORK/promote.md"
@@ -468,6 +479,12 @@ nextday env TODO_RUN_ID=run-1 python3 "$TODO_PY" promote --backlog "$WORK/nextda
 nextday env TODO_TODAY=2026-12-08 python3 "$TODO_PY" write "$FIX/draft-day.md" >/dev/null
 nextday env TODO_TODAY=2026-12-08 TODO_RUN_ID=run-2 python3 "$TODO_PY" promote --backlog "$WORK/nextday.md" >"$WORK/nextday.json"
 says "  ... but a list another run writes the next day does not" yes '^2026-12-01 2026-12-07 2026-12-05 2026-12-08$'  jq -r '[.scheduled[].date] | join(" ")' "$WORK/nextday.json"
+cp "$FIX/backlog-promote.md" "$WORK/straddle.md"
+straddle() { TODO_DIR="$WORK/straddle" "$@"; }
+straddle env TODO_RUN_ID=run-1 python3 "$TODO_PY" promote --backlog "$WORK/straddle.md" >/dev/null
+straddle env TODO_TODAY=2026-12-08 TODO_RUN_ID=run-1 python3 "$TODO_PY" write "$FIX/draft-day.md" >/dev/null
+straddle env TODO_TODAY=2026-12-08 TODO_RUN_ID=run-2 python3 "$TODO_PY" promote --backlog "$WORK/straddle.md" >"$WORK/straddle.json"
+says "a list written just after midnight counts for that day, so a later run that day plans its items again" yes '^2026-12-01 2026-12-07 2026-12-05 2026-12-08$'  jq -r '[.scheduled[].date] | join(" ")' "$WORK/straddle.json"
 
 echo "archive: the next /daily keeps the last list, and the ticks /eod never read"
 fresh
@@ -570,6 +587,9 @@ says "a dataviewjs block is refused"           yes '^todo: the new note adds a l
 says "  ... and an inline DataviewJS query"     yes '^todo: the new note adds a line Obsidian would run or load: Done: `\$= dv\.current\(\)`$'  active 'Done: `$= dv.current()`'
 says "a Templater call is refused"             yes '^todo: the new note adds a line Obsidian would run or load: <% tp\.system\.command\("touch x"\) %>$'  active '<% tp.system.command("touch x") %>'
 says "  ... and a closing %> alone"            yes '^todo: the new note adds a line Obsidian would run or load: done %>$'  active 'done %>'
+# named LINES: how many lines the refusal of a draft adding LINES names
+named() { active "$1" 2>&1 | grep -c 'the new note adds a line Obsidian would run or load: '; }
+says "a note with two such lines names both"    yes '^2$'  named $'done %>\nDone: `$= dv.current()`'
 says "a js code fence is refused"              yes '^todo: the new note adds a line Obsidian would run or load: ```js$'  active '```js'
 says "  ... and a ~~~ JavaScript fence"         yes '^todo: the new note adds a line Obsidian would run or load: ~~~ JavaScript$'  active '~~~ JavaScript'
 says "an embed is refused"                     yes '^todo: the new note adds a line Obsidian would run or load: !\[\[Secrets\]\]$'  active '![[Secrets]]'
@@ -756,6 +776,7 @@ printf '%s\n' "$@" >"$STUB_ARGS"
 pwd -P >"$STUB_ARGS.pwd"
 echo "${TODO_WRITE_ROOT:-unset} ${TODO_DIR:-unset}" >"$STUB_ARGS.env"
 echo "${TODO_SCRATCH:-unset}|${TODO_NOTE:-unset}|${TODO_BACKLOG:-unset}|${TODO_RUN:-unset}" >"$STUB_ARGS.fence"
+echo "${TODO_RUN_ID:-unset}" >"$STUB_ARGS.runid"
 eval "${STUB_DO:-}"
 printf '%s\n' "${STUB_SAYS:-}"
 exit "${STUB_EXIT:-0}"
@@ -860,6 +881,12 @@ runenv TODO_TODAY=2026-12-04 STUB_DO=true STUB_EXIT=3 "$RUN" daily >/dev/null
 printf '{"date": "2026-12-03", "unread' >"$TODO_DIR/run/daily-last-list.json"
 run daily >/dev/null
 says "a kept report todo.py cannot read gives way to the new one" yes '^last list: \{"date": "2026-12-04", "folder": ".*/todo/archive/2026-12-04", "list": false, "unread_ticks": \[\], "run_ticks": \[\], "unticked": \[\]\}$'  cat "$STUB_ARGS"
+fresh
+runenv TODO_TODAY=2026-12-03 "$RUN" daily >/dev/null
+runenv TODO_TODAY=2026-12-04 STUB_DO=true STUB_EXIT=3 "$RUN" daily >/dev/null
+printf '{"date": "2026-12-03", "folder": null, "list": false, "unread_ticks": [{"x": 1}], "run_ticks": [], "unticked": []}' >"$TODO_DIR/run/daily-last-list.json"
+rm -f "$STUB_ARGS"; run daily >/dev/null
+says "  ... and so does one with an entry that is not text" yes '^last list: \{"date": "2026-12-04", "folder": ".*/todo/archive/2026-12-04", "list": false, "unread_ticks": \[\], "run_ticks": \[\], "unticked": \[\]\}$'  cat "$STUB_ARGS"
 
 # What a run makes is private in the todo folder, and gets the umask's mode in the vault.
 fresh; rm -f "$VAULT/Daily Notes/2026/12-December/2026-12-07-Monday.md"
@@ -952,6 +979,7 @@ says "a command with no Unattended mode section fails in one line" yes '^exit=1 
 says "  ... before claude is called"          yes '^absent$'  sh -c '[ -e "$0" ] && echo present || echo absent' "$STUB_ARGS"
 run daily >/dev/null
 says "todo.py inside the run may write only in the vault" yes "^$WORK/vault/Work $TODO_DIR\$"  cat "$STUB_ARGS.env"
+says "  ... and knows its run, so a list marks only its own run's pulls as planned" yes '^[0-9]+-[0-9]+$'  cat "$STUB_ARGS.runid"
 runenv TODO_WRITE_ROOT="$WORK/vault/Work/Daily Notes" "$RUN" daily >/dev/null
 says "  ... or a narrower root the caller set" yes "^$WORK/vault/Work/Daily Notes "  cat "$STUB_ARGS.env"
 says "  ... reads drafts only from scratch, writes only today's note and the backlog, and uses only its own subcommands" yes "^$TODO_DIR/run/daily\|$WORK/vault/Work/Daily Notes/2026/12-December/2026-12-07-Monday\.md\|$WORK/vault/Work/Task Backlog\.md\|daily\$"  cat "$STUB_ARGS.fence"
