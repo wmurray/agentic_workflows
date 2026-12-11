@@ -9,6 +9,7 @@ import datetime
 import json
 import os
 import plistlib
+import pwd
 import re
 import shlex
 import shutil
@@ -173,7 +174,8 @@ def links(url):
 
 
 def command(env, mode):
-    folder = env.get("TODO_COMMANDS_DIR") or os.path.join(env.get("HOME", ""), ".claude", "commands")
+    home = env.get("HOME") or pwd.getpwuid(os.getuid()).pw_dir
+    folder = env.get("TODO_COMMANDS_DIR") or os.path.join(home, ".claude", "commands")
     path = os.path.join(folder, f"{mode}.md")
     if not os.path.isfile(path):
         raise Refused(f"no command at {path}")

@@ -51,7 +51,7 @@ The panel is one of four programs that share the folder. The other three are
 command-line programs: `todo.py`, `serve.py` and the runner. `~/.local/state` is where
 command-line programs keep state on both macOS and Linux, and `todo.py` and `serve.py`
 run on Linux too. The path has no space, so it needs no quoting in a shell or a launchd
-plist. The scheduled runs on the Mac this was built on already kept their list there.
+plist.
 
 The panel does not read `XDG_STATE_HOME`, and nor do the scripts. A login item gets no
 shell environment, so the panel can only find the list at a path fixed in the code. If the

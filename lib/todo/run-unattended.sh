@@ -10,11 +10,15 @@ case "$mode" in
   *) echo "usage: run-unattended.sh daily|eod" >&2; exit 2 ;;
 esac
 
-# The list lived in ~/.claude/todo before, where Claude Code refuses a run's writes. Say
-# where it lives now while only the old folder is there, and move nothing.
+# An empty HOME counts as unset, as it does for todo.py and the panel: the login's home.
+[ -n "${HOME:-}" ] || export HOME="$(id -P | cut -d: -f9)"
+# The list lived in ~/.claude/todo before, where Claude Code refuses a run's writes. While
+# the old folder holds a list and the new one holds none, stop and say how to move it.
+holds_list() { [ -e "$1/today.md" ] || [ -e "$1/today.state.json" ]; }
 moved=""
-if [ -z "${TODO_DIR:-}" ] && [ -d "$HOME/.claude/todo" ] && [ ! -e "$HOME/.local/state/todo" ]; then
-  moved="the list now lives in $HOME/.local/state/todo; $HOME/.claude/todo was left as it was"
+if [ -z "${TODO_DIR:-}" ] && holds_list "$HOME/.claude/todo" && ! holds_list "$HOME/.local/state/todo"; then
+  new="$HOME/.local/state/todo" old="$HOME/.claude/todo"
+  moved="the list now lives in $new, and $old still holds a list; move it: mkdir -p $new && mv $old/* $new/"
 fi
 TODO_DIR="${TODO_DIR:-$HOME/.local/state/todo}"
 # What a run keeps in TODO_DIR describes the day's work, so only its owner may read it.
@@ -31,15 +35,14 @@ fail() { report "$*" >&2; exit 1; }
 # The C locale keeps month and day names in English, as the vault's paths spell them.
 on() { LC_ALL=C date -j -v"$1" -f %F "$day" "$2"; }
 mkdir -p "$LOG_DIR" || fail "cannot make $LOG_DIR"
+[ -z "$moved" ] || fail "$moved"
 mkdir -p "$TODO_DIR" || fail "cannot make $TODO_DIR"
 # Keep the logs of today and the 13 days before it.
 oldest="$(on -13d +%F)"
-for f in "$LOG_DIR"/????-??-??-*.log; do
+for f in "$LOG_DIR"/????-??-??-{daily,eod}.log; do
   name="${f##*/}"
   [[ -e "$f" && "${name:0:10}" < "$oldest" ]] && rm -f "$f"
 done
-# On stderr, so the outcome stays the one line on stdout.
-[ -z "$moved" ] || report "$moved" >&2
 
 # launchd starts a job it missed during sleep at the next wake. An eod run on the morning
 # after would wipe the list that morning's daily wrote, so the schedule sets this.

@@ -20,6 +20,7 @@ import hashlib
 import html.entities
 import json
 import os
+import pwd
 import re
 import shutil
 import stat
@@ -45,11 +46,18 @@ class Refused(Exception):
     """A request the contract does not allow. main() prints it as one line and exits 1."""
 
 
-DEFAULT_DIR = "~/.local/state/todo"
+def home():
+    """HOME, or the login's home when HOME is unset or empty, as the runner and the panel
+    read it."""
+    return os.environ.get("HOME") or pwd.getpwuid(os.getuid()).pw_dir
+
+
+def default_dir():
+    return os.path.join(home(), ".local", "state", "todo")
 
 
 def todo_dir():
-    return os.environ.get("TODO_DIR") or os.path.expanduser(DEFAULT_DIR)
+    return os.environ.get("TODO_DIR") or default_dir()
 
 
 def today():
@@ -186,7 +194,7 @@ VAGUE_RE = re.compile(r"\b(a bit|some time|a while)\b", re.IGNORECASE)
 TAG_RE = re.compile(r"\s*\((due|by): (\d{4}-\d{2}-\d{2})\)")
 LENGTH_RE = re.compile(r"\(~(\d+(?:\.\d+)?)([mh])\)\s*$")
 # A meeting starts with its time: 9:30 AM, or 14:00 with no AM or PM.
-TIME_RE = re.compile(r"^(?P<hour>\d{1,2}):(?P<minute>\d{2})(?:\s*(?P<half>[AaPp][Mm]))?(?=\s)")
+TIME_RE = re.compile(r"^(?P<hour>[0-9]{1,2}):(?P<minute>[0-9]{2})(?:\s*(?P<half>[AaPp])\.?[Mm]\.?)?(?![0-9A-Za-z])")
 # A line break in a reason would start a new line in the backlog, so free text that reaches
 # a file is one line of printable characters. Tabs are allowed.
 CONTROL_RE = re.compile("[\x00-\x08\x0a-\x1f\x7f-\x9f\u2028\u2029]")
@@ -462,7 +470,7 @@ def start_of(text):
     if minute > 59 or (not 1 <= hour <= 12 if half else hour > 23):
         return None
     if half:
-        hour = hour % 12 + (12 if half == "pm" else 0)
+        hour = hour % 12 + (12 if half == "p" else 0)
     return hour * 60 + minute
 
 
@@ -475,7 +483,7 @@ def meeting_row(item):
     estimate and at most midnight."""
     start = start_of(item["text"])
     amount, unit = LENGTH_RE.search(item["text"]).groups()
-    length = round(float(amount) * (60 if unit == "h" else 1))
+    length = round(min(float(amount) * (60 if unit == "h" else 1), 24 * 60))
     return dict(row(item, None), time=hhmm(start), ends=hhmm(min(start + length, 24 * 60)))
 
 
@@ -1368,12 +1376,18 @@ def check_run(command, args):
             raise Refused(f"an unattended run may not use {command} {flag}")
 
 
+def holds_list(folder):
+    return any(os.path.exists(os.path.join(folder, name)) for name in ("today.md", "today.state.json"))
+
+
 def moved_notice():
     """The list's folder was ~/.claude/todo before, where Claude Code refuses an unattended
-    run's writes. While only the old one is there, name the new one, and move nothing."""
-    old, new = os.path.expanduser("~/.claude/todo"), os.path.expanduser(DEFAULT_DIR)
-    if not os.environ.get("TODO_DIR") and os.path.isdir(old) and not os.path.exists(new):
-        return f"todo: the list now lives in {new}; {old} was left as it was"
+    run's writes. While the old one holds a list and the new one holds none, say how to move
+    it, and move nothing. The move works whether or not a writer has made the new folder."""
+    old, new = os.path.join(home(), ".claude", "todo"), default_dir()
+    if not os.environ.get("TODO_DIR") and holds_list(old) and not holds_list(new):
+        return (f"todo: the list now lives in {new}, and {old} still holds a list; "
+                f"move it: mkdir -p {new} && mv {old}/* {new}/")
     return None
 
 

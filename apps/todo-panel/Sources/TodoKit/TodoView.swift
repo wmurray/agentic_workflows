@@ -79,10 +79,13 @@ extension TodoView {
     }
 
     /// A meeting that ended before `now`, which shows quieter so the day keeps its shape.
-    /// Every meeting on an earlier day's list has ended.
-    public func passed(_ item: Item, now: Date, calendar: Calendar = .current) -> Bool {
+    /// Every meeting on an earlier day's list has ended. todo.py's days are Gregorian, so the
+    /// clock is read on that calendar in `calendar`'s time zone, whatever calendar the Mac uses.
+    public func passed(_ item: Item, now: Date, calendar: Calendar = Calendar(identifier: .gregorian)) -> Bool {
         guard let ends = item.ends, let date else { return false }
-        let at = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: now)
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = calendar.timeZone
+        let at = gregorian.dateComponents([.year, .month, .day, .hour, .minute], from: now)
         let today = String(format: "%04d-%02d-%02d", at.year!, at.month!, at.day!)
         return date < today || (date == today && String(format: "%02d:%02d", at.hour!, at.minute!) >= ends)
     }

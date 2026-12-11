@@ -108,17 +108,28 @@ SH="$WORK/home"; mkdir -p "$SH"
 # athome CMD...: run with HOME at the scratch home and no TODO_DIR
 athome() { env -u TODO_DIR HOME="$SH" "$@"; }
 says "write puts the list in ~/.local/state/todo" yes "^$SH/\.local/state/todo/today\.md\$"  athome python3 "$TODO_PY" write "$FIX/draft-basic.md"
-# The folder before this one: a notice, and nothing moved.
+# Asked of the module, so nothing under the real home is read.
+LOGIN_HOME="$(id -P | cut -d: -f9)"
+says "an empty HOME counts as unset, as it does for the runner and the panel: the login's home" yes "^$LOGIN_HOME/\.local/state/todo\$" \
+  env -u TODO_DIR HOME= python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import todo; print(todo.todo_dir())' "$HERE/.."
+# The folder before this one: while it holds a list and the new one holds none, a notice
+# that names the move, and nothing moved.
 OLD="$WORK/oldhome"; mkdir -p "$OLD/.claude/todo"; echo "old list" >"$OLD/.claude/todo/today.md"
 atold() { env -u TODO_DIR HOME="$OLD" "$@"; }
-NOTICE="^todo: the list now lives in $OLD/\.local/state/todo; $OLD/\.claude/todo was left as it was\$"
-says "with only the old folder there, a command names the new one" yes "$NOTICE"  atold python3 "$TODO_PY" show
+NEWR="$OLD/\.local/state/todo" OLDR="$OLD/\.claude/todo"
+NOTICE="^todo: the list now lives in $NEWR, and $OLDR still holds a list; move it: mkdir -p $NEWR && mv $OLDR/\* $NEWR/\$"
+says "with a list only in the old folder, a command names the new one and the move" yes "$NOTICE"  atold python3 "$TODO_PY" show
 # The page and the panel show a refusal's one line, so the notice waits for a success.
 says "  ... but a refusal is still its one line" yes '^todo: no item "nope" on the list\|$'  sh -c '"$@" 2>&1 >/dev/null | tr "\n" "|"' _ env -u TODO_DIR HOME="$OLD" python3 "$TODO_PY" tick nope
+says "  ... and the folder that refusal made, with no list in it, keeps the notice" yes "$NOTICE"  atold python3 "$TODO_PY" show
 says "  ... and not with TODO_DIR set"         no 'now lives in'  env HOME="$OLD" TODO_DIR="$WORK/elsewhere" python3 "$TODO_PY" show
-atold python3 "$TODO_PY" write "$FIX/draft-basic.md" >/dev/null 2>&1
+mkdir -p "$WORK/emptyold/.claude/todo/archive"
+says "an old folder with no list in it gets no notice" no 'now lives in'  env -u TODO_DIR HOME="$WORK/emptyold" python3 "$TODO_PY" show
 says "the old folder is left as it was"      yes '^today\.md\|old list\|$'  sh -c 'printf "%s|" "$(ls "$0")" "$(cat "$0/today.md")"' "$OLD/.claude/todo"
-says "  ... and once the new one is there, no notice" no 'now lives in'  atold python3 "$TODO_PY" show
+says "the move the notice names brings the list over, with the new folder already there" yes '^old list\|\|$' \
+  sh -c 'new=$1 old=$2; shift 2; eval "$("$@" 2>&1 >/dev/null | sed "s/.*move it: //")" && printf "%s|" "$(cat "$new/today.md")" "$(ls "$old")"' \
+  _ "$OLD/.local/state/todo" "$OLD/.claude/todo" env -u TODO_DIR HOME="$OLD" python3 "$TODO_PY" show
+says "  ... and then no notice"                no 'now lives in'  atold python3 "$TODO_PY" show
 
 echo "show: the merged view a display reads"
 fresh
@@ -192,10 +203,19 @@ fresh
 draft "$(printf '%s\n' '## Priorities' '- Ship the release notes draft (~30m)' '## Meetings' '- 9:30 AM Standup (~15m)')" >/dev/null
 says "archive leaves meetings out of what nobody ticked or moved" yes '^\["Ship the release notes draft"\]$'  sh -c 'TODO_TODAY=2026-12-08 python3 "$0" archive | jq -c .unticked' "$TODO_PY"
 fresh
-for bad in 'Standup at 9:30 (~15m)' '13:30 PM Standup (~15m)' '24:00 Standup (~15m)' '9:75 AM Standup (~15m)' '9:30AM: Standup (~15m)'; do
+for bad in 'Standup at 9:30 (~15m)' '13:30 PM Standup (~15m)' '24:00 Standup (~15m)' '9:75 AM Standup (~15m)' '٩:٣٠ AM Standup (~15m)'; do
   says "a meeting that does not start with a time is refused: $bad" yes "^exit=1 todo: a meeting starts with its time, like 9:30 AM or 14:00: ${bad%% (*} \\(~15m\\)$"  draft "$(printf '%s\n' '## Meetings' "- $bad")"
 done
 says "  ... and 14:00 with no AM or PM is taken" yes '^exit=0 $'  draft "$(printf '%s\n' '## Meetings' '- 14:00 Planning (~1h)' '- 9:30am Standup (~15m)')"
+# AM or PM followed by punctuation, as a calendar writes a range, still reads as AM or PM.
+for good in '2:30 PM: Design review|14:30' '2:00 PM–3:00 PM Planning|14:00' '2:00 PM-3:00 PM Planning|14:00' \
+    '9:30 AM - 9:45 AM Standup|09:30' '2:00 PM, Planning|14:00' '2:00 P.M. Planning|14:00' '9:30AM: Standup|09:30' \
+    '9:30 Amazon sync|09:30'; do
+  fresh; draft "$(printf '%s\n' '## Meetings' "- ${good%|*} (~15m)")" >/dev/null
+  says "a meeting's start is read whatever follows it: ${good%|*}" yes "^${good#*|}\$"  view 'sec("Meetings").items[0].time'
+done
+fresh; draft "$(printf '%s\n' '## Meetings' "- 9:30 AM Offsite (~$(printf '9%.0s' {1..400})m)")" >/dev/null
+says "a meeting too long for a float ends at midnight" yes '^09:30-24:00$'  view 'sec("Meetings").items[0] | "\(.time)-\(.ends)"'
 export TODO_DIR="$outer"
 
 echo "write: a rewrite the same day keeps ticks; a new day starts clean"
@@ -823,6 +843,7 @@ pwd -P >"$STUB_ARGS.pwd"
 echo "${TODO_WRITE_ROOT:-unset} ${TODO_DIR:-unset}" >"$STUB_ARGS.env"
 echo "${TODO_SCRATCH:-unset}|${TODO_NOTE:-unset}|${TODO_BACKLOG:-unset}|${TODO_RUN:-unset}" >"$STUB_ARGS.fence"
 echo "${TODO_RUN_ID:-unset}" >"$STUB_ARGS.runid"
+echo "${HOME:-unset}" >"$STUB_ARGS.home"
 eval "${STUB_DO:-}"
 printf '%s\n' "${STUB_SAYS:-}"
 exit "${STUB_EXIT:-0}"
@@ -853,9 +874,16 @@ athomerun() {
 }
 mkdir -p "$WORK/runhome"
 says "with no TODO_DIR a run works in ~/.local/state/todo, where todo.py and the panel look" yes "^$WORK/runhome/\.local/state/todo \| .*/runhome/\.local/state/todo/run/daily\$"  athomerun "$WORK/runhome"
-mkdir -p "$WORK/oldrunhome/.claude/todo"
 says "  ... and logs to ~/Library/Logs/todo, private" yes '^700 600$'  sh -c 'stat -f %Lp "$0" "$0/2026-12-07-daily.log" | paste -sd" " -' "$WORK/runhome/Library/Logs/todo"
-says "  ... and with only the old folder there, it says so and moves nothing" yes "^daily: the list now lives in $WORK/oldrunhome/\.local/state/todo; $WORK/oldrunhome/\.claude/todo was left as it was\$"  env -u TODO_DIR -u TODO_LOG_DIR HOME="$WORK/oldrunhome" "$RUN" daily
+ORH="$WORK/oldrunhome"; mkdir -p "$ORH/.claude/todo"; echo "old list" >"$ORH/.claude/todo/today.md"
+says "  ... but with a list only in the old folder, it fails and names the move" yes "^exit=1 daily: the list now lives in $ORH/\.local/state/todo, and $ORH/\.claude/todo still holds a list; move it: mkdir -p $ORH/\.local/state/todo && mv $ORH/\.claude/todo/\* $ORH/\.local/state/todo/\$"  runenv -u TODO_DIR -u TODO_LOG_DIR HOME="$ORH" "$RUN" daily
+says "  ... and moves nothing"                  yes '^old list\|no new list$'  sh -c 'printf "%s|" "$(cat "$0/.claude/todo/today.md")"; [ -e "$0/.local/state/todo/today.md" ] || echo "no new list"' "$ORH"
+mkdir -p "$WORK/emptyoldrunhome/.claude/todo/archive"
+says "  ... and an old folder with no list in it does not stop a run" yes '^exit=0 daily: wrote the note and 6 items$'  runenv -u TODO_DIR -u TODO_LOG_DIR HOME="$WORK/emptyoldrunhome" "$RUN" daily
+# homerun ENV...: a daily run with every folder set; prints the HOME claude got
+homerun() { rm -f "$STUB_ARGS.home"; env "$@" "$RUN" daily >/dev/null 2>&1 </dev/null; cat "$STUB_ARGS.home"; }
+says "an empty HOME counts as unset, as it does for todo.py and the panel: the login's home" yes "^$LOGIN_HOME\$"  homerun HOME=
+says "  ... and so does no HOME at all"       yes "^$LOGIN_HOME\$"  homerun -u HOME
 says "a fail line exits 1 with its reason"   yes '^exit=1 daily: vault pull hit a conflict$'  runenv STUB_SAYS="UNATTENDED: fail vault pull hit a conflict" "$RUN" daily
 says "no result line fails and names the log" yes '^exit=1 daily: no result line, see .*/logs/2026-12-07-daily\.log$'  runenv STUB_SAYS="I lost the thread" "$RUN" daily
 says "  ... and the log holds the whole reply" yes '^I lost the thread$'  cat "$TODO_LOG_DIR/2026-12-07-daily.log"
@@ -1077,9 +1105,9 @@ run daily >/dev/null
 says "the day's log ends with the outcome, timestamped" yes '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:]{8} daily: wrote the note and 6 items$'  tail -1 "$LOG"
 runenv -u VAULT "$RUN" daily >/dev/null
 says "  ... even a fail before claude starts" yes " daily: set VAULT to your vault's path\$"  tail -1 "$LOG"
-touch "$TODO_LOG_DIR/2026-11-23-eod.log" "$TODO_LOG_DIR/2026-11-24-daily.log" "$TODO_LOG_DIR/notes.txt"
+touch "$TODO_LOG_DIR/2026-11-23-eod.log" "$TODO_LOG_DIR/2026-11-24-daily.log" "$TODO_LOG_DIR/notes.txt" "$TODO_LOG_DIR/2026-11-23-other.log"
 run daily >/dev/null
-says "a run keeps the last 14 days of logs, and files that aren't logs" yes '^2026-11-24-daily\.log notes\.txt$'  sh -c 'ls "$0" | grep -E "^(2026-11-|notes)" | paste -sd" " -' "$TODO_LOG_DIR"
+says "a run keeps the last 14 days of logs, and files that aren't its logs" yes '^2026-11-23-other\.log 2026-11-24-daily\.log notes\.txt$'  sh -c 'ls "$0" | grep -E "^(2026-11-|notes)" | paste -sd" " -' "$TODO_LOG_DIR"
 run daily >/dev/null; rm -f "$STUB_ARGS"
 # A date that reads 06:00 for the runner's clock, and the real date for everything else.
 mkdir -p "$WORK/early"
@@ -1117,6 +1145,16 @@ says "schedule.py with no job prints usage and exits 2" yes '^exit=2 usage: sche
 says "render refuses an unset VAULT"          yes "^exit=1 schedule: set VAULT to your vault's path\$"  runenv -u VAULT python3 "$SCHED" render daily
 says "  ... the template's placeholder"       yes "^exit=1 schedule: set VAULT to your vault's path\$"  runenv VAULT="$WORK/<your-vault>" python3 "$SCHED" render daily
 says "  ... and a vault that isn't there"     yes '^exit=1 schedule: no vault at .*/nope$'  runenv VAULT="$WORK/nope" python3 "$SCHED" render daily
+# cmdat '<env as JSON>': what the command check says of a mode with no command file
+cmdat() { python3 -B -c 'import json, sys
+sys.path.insert(0, sys.argv[1])
+import schedule
+try:
+    schedule.command(json.loads(sys.argv[2]), "nosuchmode")
+except schedule.Refused as e:
+    print(e)' "$HERE/../launchd" "$1"; }
+says "check: an empty HOME counts as unset, as it does for the runner: the login's home" yes "^no command at $LOGIN_HOME/\.claude/commands/nosuchmode\.md\$"  cmdat '{"HOME": ""}'
+says "  ... and so does no HOME at all"       yes "^no command at $LOGIN_HOME/\.claude/commands/nosuchmode\.md\$"  cmdat '{}'
 JOB="$WORK/job.plist"
 # render MODE [VAR=value...]: fill MODE's template into $JOB; field KEY.PATH: one value of $JOB
 render() { local mode="$1"; shift; env "$@" python3 "$SCHED" render "$mode" >"$JOB" 2>"$JOB.err"; }

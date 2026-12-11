@@ -37,9 +37,10 @@ it (see [The page](#the-page)).
 
 The folder was `~/.claude/todo` before. Claude Code refuses a `dontAsk` run's writes under any
 folder named `.claude`, so an unattended run could not write its own scratch files there.
-Nothing moves the old folder for you: while it is there and `~/.local/state/todo` is not,
-`todo.py` and the runner print one line naming the new folder after each success. To bring the
-old list along, run `mkdir -p ~/.local/state && mv ~/.claude/todo ~/.local/state/todo`.
+Nothing moves the old list for you. While `~/.claude/todo` holds a list (`today.md` or
+`today.state.json`) and `~/.local/state/todo` holds none, the runner stops, and `todo.py` prints
+one line after each success. Both say how to move it:
+`mkdir -p ~/.local/state/todo && mv ~/.claude/todo/* ~/.local/state/todo/`.
 
 | file | written by | holds |
 |---|---|---|

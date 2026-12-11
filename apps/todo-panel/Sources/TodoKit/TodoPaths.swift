@@ -7,13 +7,15 @@ public struct TodoPaths: Equatable, Sendable {
     public let script: String
 
     /// HOME comes from the environment first, as it does for todo.py, so a launch with a
-    /// scratch HOME reads that home's list.
+    /// scratch HOME reads that home's list. An empty value counts as unset, as it does for
+    /// todo.py and the runner.
     public init(environment: [String: String], fallbackHome: String = NSHomeDirectory()) {
-        let home = environment["HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? fallbackHome
+        let value = { (name: String) in environment[name].flatMap { $0.isEmpty ? nil : $0 } }
+        let home = value("HOME") ?? fallbackHome
         let expand = { (path: String) in
             path == "~" ? home : path.hasPrefix("~/") ? home + path.dropFirst() : path
         }
-        folder = URL(fileURLWithPath: environment["TODO_DIR"].map(expand) ?? home + "/.local/state/todo")
-        script = environment["TODO_PY"].map(expand) ?? home + "/.claude/lib/todo/todo.py"
+        folder = URL(fileURLWithPath: value("TODO_DIR").map(expand) ?? home + "/.local/state/todo")
+        script = value("TODO_PY").map(expand) ?? home + "/.claude/lib/todo/todo.py"
     }
 }

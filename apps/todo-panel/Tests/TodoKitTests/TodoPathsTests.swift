@@ -18,4 +18,10 @@ final class TodoPathsTests: XCTestCase {
         let paths = TodoPaths(environment: [:], fallbackHome: "/Users/account")
         XCTAssertEqual(paths.folder.path, "/Users/account/.local/state/todo")
     }
+
+    func testAnEmptyValueCountsAsUnset() {
+        let paths = TodoPaths(environment: ["HOME": "", "TODO_DIR": "", "TODO_PY": ""], fallbackHome: "/Users/account")
+        XCTAssertEqual(paths.folder.path, "/Users/account/.local/state/todo")
+        XCTAssertEqual(paths.script, "/Users/account/.claude/lib/todo/todo.py")
+    }
 }
