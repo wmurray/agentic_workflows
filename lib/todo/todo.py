@@ -516,6 +516,7 @@ def view():
     date, sections = read_list()
     state = read_state()
     ticks = {i: tick_of(state, item) for i, item in first_items(sections).items()}
+    buttons = offers(today())
     out = []
     for name in SECTIONS:
         if name == "Meetings":
@@ -533,9 +534,24 @@ def view():
         "sections": out,
         "proposals": [dict(p, text=TAG_RE.sub("", p["text"]), label=move_label(p),
                            choice=p["choice"] and dict(p["choice"], label=move_label(p["choice"])))
-                      for p in state["proposals"]],
-        "offers": offers(today()),
+                      for p in (current(p, buttons) for p in state["proposals"])],
+        "offers": buttons,
     }
+
+
+# The button a dated move takes on a day that has none of its own. Every day offers
+# tomorrow, and one of this week and next week.
+STAND_IN = {"week": "nextweek", "nextweek": "week", "today": "tomorrow"}
+
+
+def current(proposal, buttons):
+    """A dated proposal as a button files it today, so a tomorrow made on Thursday reads
+    Monday on Friday. Warm, ice and drop stay as proposed."""
+    if proposal["move"] in ("warm", "ice", "drop"):
+        return proposal
+    by_move = {o["move"]: o for o in buttons}
+    offer = by_move.get(proposal["move"]) or by_move[STAND_IN[proposal["move"]]]
+    return dict(proposal, move=offer["move"], date=offer["date"], by=offer.get("by"))
 
 
 def cmd_show(args):
@@ -710,8 +726,9 @@ def cmd_propose(args):
 
     Every item outside the Radar and Meetings that you did not tick needs exactly one move,
     including one an unattended run ticked; Radar items already live in the backlog, and
-    meetings take no tick. A new proposal for an id replaces the old one. Proposals for ids not in
-    this set stay until someone chooses them.
+    meetings take no tick. A new proposal replaces an item's old one, found by its id or, as a
+    list written on a new day may give the item a new id, by its text. Other proposals stay
+    until someone chooses them.
     """
     moves = read_moves(args)
     list_date, sections = read_list()
@@ -728,7 +745,8 @@ def cmd_propose(args):
                     raise Refused(f'no move for "{item_id}", which the run ticked: propose drop')
                 raise Refused(f'no move for "{item_id}"')
         dated = {m["id"]: resolve(m["id"], m["move"], list_date, m.get("next")) for m in moves.values()}
-        kept = [p for p in state["proposals"] if p["id"] not in moves]
+        texts = {norm(items[i]["text"]) for i in moves}
+        kept = [p for p in state["proposals"] if p["id"] not in moves and norm(p["text"]) not in texts]
         state["proposals"] = kept + [{
             "id": m["id"],
             "text": items[m["id"]]["text"],

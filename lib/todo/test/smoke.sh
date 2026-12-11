@@ -358,6 +358,42 @@ says "/eod on the last working day cannot propose this week" yes '^todo: "thread
 printf '%s' '[{"id":"pr-12","move":"drop"},{"id":"notes","move":"today"},{"id":"thread","move":"nextweek"},{"id":"bisect","move":"drop"}]' | friday todo propose
 says "  ... next week surfaces Monday, by Friday; today stays today" yes '^notes:today:2026-12-11:null thread:nextweek:2026-12-14:2026-12-18$'  friday sh -c 'python3 "$0" show | jq -r "[.proposals[] | select(.move != \"drop\") | \"\(.id):\(.move):\(.date):\(.by)\"] | join(\" \")"' "$TODO_PY"
 
+echo "stale: a proposal shows the dates its move gives on the day it shows"
+# on <folder> <day> <cmd...>: run on <day> in $WORK/<folder>
+on() { local dir="$1" day="$2"; shift 2; TODO_DIR="$WORK/$dir" TODO_TODAY="$day" "$@"; }
+# shown <folder> <day> <id> <jq>: jq over that proposal as show gives it on <day>
+shown() { on "$1" "$2" python3 "$TODO_PY" show | jq -rc ".proposals[] | select(.id==\"$3\") | $4"; }
+on thu 2026-12-10 todo write "$FIX/draft-day.md" >/dev/null
+printf '%s' '[{"id":"pr-12","move":"tomorrow"},{"id":"notes","move":"week"},{"id":"thread","move":"warm","next":"2026-12-11"},{"id":"bisect","move":"ice","reason":"waits on CI"}]' | on thu 2026-12-10 todo propose
+says "a tomorrow made Thursday reads Monday on Friday" yes '^Tomorrow \(Mon 12-14\)$'  shown thu 2026-12-11 pr-12 .label
+says "a this week made Thursday is next week on Friday, which has no this week" yes '^nextweek 2026-12-14 Next week \(by Fri 12-18\)$'  shown thu 2026-12-11 notes '"\(.move) \(.date) \(.label)"'
+on fri 2026-12-11 todo write "$FIX/draft-day.md" >/dev/null
+printf '%s' '[{"id":"pr-12","move":"tomorrow"},{"id":"notes","move":"today"},{"id":"thread","move":"nextweek"},{"id":"bisect","move":"drop"}]' | on fri 2026-12-11 todo propose
+says "a tomorrow made Friday reads Monday at the weekend" yes '^Tomorrow \(Mon 12-14\)$'  shown fri 2026-12-13 pr-12 .label
+says "  ... and Tuesday on Monday" yes '^Tomorrow \(Tue 12-15\)$'  shown fri 2026-12-14 pr-12 .label
+printf '%s\n' 2026-12-15 >"$WORK/tuesday-off.txt"
+tuesday_off() { TODO_HOLIDAYS="$WORK/tuesday-off.txt" "$@"; }
+says "  ... or Wednesday, when Tuesday is a holiday" yes '^Tomorrow \(Wed 12-16\)$'  tuesday_off shown fri 2026-12-14 pr-12 .label
+says "a next week made Friday is unchanged at the weekend" yes '^nextweek Next week \(by Fri 12-18\)$'  shown fri 2026-12-13 thread '"\(.move) \(.label)"'
+says "  ... and is this week, by the same Friday, on Monday" yes '^week This week \(by Fri 12-18\)$'  shown fri 2026-12-14 thread '"\(.move) \(.label)"'
+says "a today made Friday is tomorrow on Monday, which has no today" yes '^tomorrow Tomorrow \(Tue 12-15\)$'  shown fri 2026-12-14 notes '"\(.move) \(.label)"'
+says "a warm shows as proposed, however late" yes '^Warm \(next Fri 12-11\)$'  shown thu 2026-12-14 thread .label
+says "  ... and so do ice"                     yes '^Ice: waits on CI$'  shown thu 2026-12-14 bisect .label
+says "  ... and drop"                          yes '^Drop$'  shown fri 2026-12-14 bisect .label
+on thu 2026-12-11 todo choose pr-12 tomorrow >/dev/null
+cp "$FIX/backlog.md" "$WORK/backlog-thu.md"
+on thu 2026-12-14 todo apply --backlog "$WORK/backlog-thu.md" >/dev/null
+says "a click on Friday files Monday, not the Friday it was proposed for" yes '^- \[ \] \[2026-12-14\] Review PR #12 for the parser fix$'  cat "$WORK/backlog-thu.md"
+# renamed: Friday's list has Thursday's items but the bisect, under ids made from their words,
+# and the notes with a new estimate and a by date
+on renamed 2026-12-10 todo write "$FIX/draft-day.md" >/dev/null
+printf '%s' '[{"id":"pr-12","move":"tomorrow"},{"id":"notes","move":"tomorrow"},{"id":"thread","move":"tomorrow"},{"id":"bisect","move":"tomorrow"}]' | on renamed 2026-12-10 todo propose
+on renamed 2026-12-10 todo wipe
+grep -v bisect "$FIX/draft-day.md" | sed -e 's/ <!-- id:.*-->//' -e 's/(~30m)/(by: 2026-12-18) (~45m)/' | on renamed 2026-12-11 todo write >/dev/null
+says "Thursday's proposal for the same text does not let wipe drop Friday's item" yes '^todo: "review-pr-12-for-the" is unticked and has no proposed move'  on renamed 2026-12-11 todo wipe
+printf '%s' '[{"id":"review-pr-12-for-the","move":"drop"},{"id":"ship-the-release-notes-draft","move":"drop"},{"id":"reply-to-the-design-thread","move":"drop"}]' | on renamed 2026-12-11 todo propose
+says "a proposal for the same text under a new id replaces the old one" yes '^bisect review-pr-12-for-the ship-the-release-notes-draft reply-to-the-design-thread$'  on renamed 2026-12-11 sj '[.proposals[].id] | join(" ")'
+
 echo "wipe: /eod clears the list once it has read it"
 # unproposed <cmd...>: run in a separate todo dir holding a list with no proposals
 unproposed() { TODO_DIR="$WORK/unproposed" "$@"; }

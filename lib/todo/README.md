@@ -153,7 +153,10 @@ then by-items by date. Undated items, and the whole Step-by-step order, keep the
 }
 ```
 
-`choice` is null until someone clicks, then `{move, date, by, reason}`.
+`choice` is null until someone clicks, then `{move, date, by, reason}`. A new `propose`
+replaces an item's old proposal, found by its id or by its text, which ignores case,
+spacing, the estimate and any due or by date, since a list written on a new day can give the
+same item a new id.
 
 A tick's `source` is `hand` for a tick from a display and `run` for one made with
 `TODO_RUN` set, by an unattended run. A run's tick never replaces a hand tick. `show` gives
@@ -245,7 +248,12 @@ that falls after the week's last working day, such as a Saturday, offers `nextwe
 `today`.
 
 `propose` and `choose` refuse a dated move that the day does not offer. A click works out
-its dates from the day of the click, and `/eod`'s proposals from the list's day. The
+its dates from the day of the click, and `/eod`'s proposals from the list's day. `show`
+gives a dated proposal the dates and label of its move's button on the day it runs, so a
+`tomorrow` proposed on Thursday reads `Tomorrow (Mon 12-14)` on Friday, the date a click on
+it files. A move the day does not offer shows as the one in its place: `week` and
+`nextweek` for each other, and `tomorrow` for `today`. `warm`, `ice` and `drop` show as
+proposed. The
 estimate and any old `(by: ...)` are dropped from the filed text; a `(due: ...)` stays.
 `warm` needs a `next` date and `ice` a `reason`; a click on the proposed move reuses the
 proposed ones. The `ice` line uses the dash that backlog's existing On-ice lines use.
