@@ -12,6 +12,15 @@ public struct ItemText: Equatable, Sendable {
     public var runs: [Run]
     public var estimate: String?
 
+    /// Where the links go, each host once: a label can name one site and link to another.
+    public var linkHosts: [String] {
+        var hosts: [String] = []
+        for case .link(_, let url) in runs {
+            if let host = url.host(), !hosts.contains(host) { hosts.append(host) }
+        }
+        return hosts
+    }
+
     public init(_ text: String) {
         var body = Substring(text)
         var estimate: String?

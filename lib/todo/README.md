@@ -9,11 +9,12 @@ next morning run files only the moves someone clicked.
 todo.py write [DRAFT]          # write today's list from a draft (stdin or a file)
 todo.py show                   # the list, ticks, proposals and today's move buttons as JSON
 todo.py tick ID [--undo]       # record a tick
-todo.py propose [MOVES]        # /eod's proposed moves for unticked items (JSON, stdin or a file)
+todo.py propose [MOVES]        # /eod's proposed moves for items nobody ticked (JSON, stdin or a file)
 todo.py choose ID MOVE [--next YYYY-MM-DD] [--reason TEXT]   # a click on a proposed move
-todo.py wipe [--force]         # delete the list and its ticks; proposals stay
+todo.py wipe [--force]         # move the list and its ticks to archive/<day>/; proposals stay
 todo.py archive                # move an earlier day's list and sidecar to archive/<day>/
 todo.py apply --backlog PATH   # file every clicked move into the backlog
+todo.py promote --backlog PATH # pull due Scheduled items, spawn due Recurring ones (JSON)
 todo.py note-put SRC DEST      # replace a daily note atomically, never losing a line
 
 run-unattended.sh daily|eod    # run /daily or /eod headless, for a schedule
@@ -29,15 +30,16 @@ Every command exits 0 on success. A refusal prints one line starting `todo:` and
 
 Two files under `$TODO_DIR` (default `~/.claude/todo`) are the interface, and `archive/`
 keeps earlier days' copies. They are local: never commit or sync them. They describe your
-work, so only you can read them: `todo.py` and the runner make the folder 0700 and new files
+work, so only your user can read them: `todo.py` and the runner make the folder 0700 and new files
 0600, whatever the umask. A file they replace keeps its mode, and a new note in the vault
-gets the mode your umask gives.
+gets the mode your umask gives. The page is another matter: any user of this Mac can reach
+it (see [The page](#the-page)).
 
 | file | written by | holds |
 |---|---|---|
-| `today.md` | `write` | the list; deleted by `wipe` |
+| `today.md` | `write` | the list; moved to `archive/<day>/` by `wipe` and `archive` |
 | `today.state.json` | every other command | ticks and proposed moves, keyed by item id |
-| `archive/<day>/` | `archive` | an earlier day's `today.md` and sidecar, kept 14 days |
+| `archive/<day>/` | `wipe`, `archive` | an earlier day's `today.md` and sidecar, kept 14 days |
 
 `todo.py` is the only writer. Writes go through a temp file and a rename, and every sidecar
 write holds an exclusive lock on `today.state.json.lock`, so a click during a rewrite is not
@@ -73,16 +75,22 @@ draft with an unknown section, a line that is not a list item, an item with no e
 written as `(~15m)` or `(~2h)` at its end, a vague time ("a bit", "some time"), a due or by
 date that is not a real date, or too many items in a capped section.
 
-An item's id is the first five words of its text, without link URLs, the estimate or a
-`(due: ...)` or `(by: ...)` date, so a re-dated item keeps its id. An
-item repeated in several sections has one id, so one tick covers every copy. When `write`
-replaces a list, an item whose words are unchanged keeps its id and so its tick. Two
-different items whose first five words match would share an id, so a new one gets a short
-hash of its full text added to its id; an item already on the list keeps its id and tick.
+An item's id is the first five words of its text, in letters a to z and digits, without
+link URLs, the estimate or a `(due: ...)` or `(by: ...)` date, so a re-dated item keeps its
+id. An item with no such words, such as one in another script, gets `item-` and a hash of
+its text. An item repeated in several sections has one id, so one tick covers every copy.
+When `write` replaces a list, an item whose text is unchanged keeps its id. Two different
+items whose ids would match, such as `Fix the C++ build` and `Fix the C# build`, each get a
+short hash of their text added to the id; an item already on the list keeps its id.
 A draft can pin an id with its own `<!-- id:... -->` marker. An item, a reason or a next
-date with a line break or another control character is refused.
+date with a line break or another control character is refused. Bidirectional and
+zero-width characters are not control characters and pass, so an item can look different
+from its text.
 
-The checkboxes in `today.md` are always blank. Ticks live in the sidecar.
+The checkboxes in `today.md` are always blank. Ticks live in the sidecar, each with a hash
+of the item's text: a tick holds only while the item's text, less its estimate and date
+tags, is the one ticked. A reworded item, or a new item that pins an old id, shows
+unticked, and `write` drops the ticks of items no longer on the list.
 
 ### Due and by dates
 
@@ -103,7 +111,7 @@ then by-items by date. Undated items, and the whole Step-by-step order, keep the
 {
   "version": 1,
   "date": "2026-12-10",
-  "ticks": {"review-pr-123": "2026-12-10T11:02:40"},
+  "ticks": {"review-pr-123": {"at": "2026-12-10T11:02:40", "hash": "5f0c8e2a9b17", "source": "hand"}},
   "proposals": [
     {
       "id": "tidy-the-docs",
@@ -120,6 +128,10 @@ then by-items by date. Undated items, and the whole Step-by-step order, keep the
 ```
 
 `choice` is null until someone clicks, then `{move, date, by, reason}`.
+
+A tick's `source` is `hand` for a tick from a display and `run` for one made with
+`TODO_RUN` set, by an unattended run. A run's tick never replaces a hand tick. `show` gives
+each row `done` and `ticked` (`"hand"`, `"run"` or null).
 
 `show` also prints `offers`: the move buttons for the day it runs, each with its label and
 the dates it would file, such as
@@ -139,20 +151,30 @@ tags, as a row's does.
    `run/daily-last-list.json` until a daily run succeeds, with today's list and note
    written, so a retry after a failure still gets the ticks. `archive` deletes folders
    dated more than 13 days ago. Then `/daily --unattended` runs `apply`, which files each
-   clicked move and drops those proposals. Unclicked proposals stay and show again. It
-   then writes the new list.
+   clicked move and drops those proposals. Unclicked proposals stay and show again. Then
+   it runs `promote`, which removes the Scheduled items dated today or earlier, sets the
+   `(last:)` date of each Recurring item due today, and prints those items as JSON for the
+   plan. It then writes the new list.
 2. Day: a display (such as [the page](#the-page)) shows `today.md` with the ticks from the
    sidecar and calls `tick`. It shows the proposals with a button per move and calls
    `choose`.
 3. Evening: `/eod --unattended` reads `show`, ticks items the evidence shows done, and
-   proposes one move for every unticked item outside the Radar. Radar items already live
-   in the backlog, so they need none. It then runs `wipe`, which refuses while an
-   unticked item outside the Radar has no proposed move, unless given `--force`.
+   proposes one move for every item outside the Radar that a person did not tick: `drop`
+   for those it ticked itself. Radar items already live in the backlog, so they need none.
+   It then runs `wipe`, which refuses while an item outside the Radar that no person
+   ticked has no move proposed on the list's day, unless given `--force`. So the run's
+   ticks are possible and show as done, but an item leaves the plan only by a click: its
+   tick, or its proposed move the next day. `wipe` then moves the list and the sidecar's
+   ticks to `archive/<day>/`, as `archive` does.
 
 Nothing is filed until someone clicks. `apply` saves each clicked move's backlog line in
 the sidecar first, then writes the backlog whole or not at all, then drops the filed
 proposals. A line already in the backlog is not filed again, so an `apply` run again after
 a failure at any step files each move once.
+
+`promote` changes only the lines it prints and refuses to write a backlog where any other
+line would change. It keeps what it pulled in the sidecar before writing, so a second
+`promote` the same day prints the same items and changes nothing.
 
 ## Moves
 
@@ -217,7 +239,12 @@ traceback stays off the page. A malformed body, an `undo` that is not `true` or 
 NUL in a field, or a Content-Length that is not 0 or more is a 400, and a `todo.py` that
 does not answer in 10 seconds is a 503.
 
-The server listens on 127.0.0.1 only. It answers 403 to a request whose `Host` is not
+A link shows only its label, with its host in the tooltip, since a label can name one site
+and link to another.
+
+The server listens on 127.0.0.1 only. That keeps other machines out, not other users of
+this Mac: it has no per-user token, so anyone signed in to the Mac, and any process they
+run, can read the list and tick or choose at its port. It answers 403 to a request whose `Host` is not
 `127.0.0.1` or `localhost` at its port, in any case, so a page elsewhere cannot point its own name here,
 and 415 to a write that is not `application/json`, the only kind another site could send
 without a CORS preflight. It grants no preflight. The page's content policy lets it fetch
@@ -227,7 +254,7 @@ only from its own server and lets no other site frame it.
 
 [`apps/todo-panel/`](../../apps/todo-panel/README.md) is a menu-bar app that shows the
 same list in a floating panel, with a "7 left" badge. Like the page, it reads and writes
-only by running `todo.py`.
+only by running `todo.py`. A row's tooltip names the hosts its links go to.
 
 ## Writing daily notes
 
@@ -237,15 +264,16 @@ lines and empty template bullets (`-` or `- [ ]`) may go. So a run can fill and 
 never erase what someone wrote. It refuses to replace a symlink, and to read or write
 anything in a `.obsidian` folder, where the vault's plugins keep their settings and keys.
 
-`TODO_WRITE_ROOT`, when set, fences `note-put` and `apply` to one folder. The runner sets
+`TODO_WRITE_ROOT`, when set, fences `note-put`, `apply` and `promote` to one folder. The runner sets
 it to the vault, so a run with a temp vault cannot reach a real one.
 
 The runner also sets four tighter fences, since a run follows text it reads. `TODO_RUN` is
-the mode: the run may use only that mode's subcommands (daily: `write`, `note-put` and
-`apply`; eod: `show`, `tick`, `note-put`, `propose` and `wipe`), and never `--undo` or
+the mode: the run may use only that mode's subcommands (daily: `write`, `note-put`,
+`apply` and `promote`; eod: `show`, `tick`, `note-put`, `propose` and `wipe`), and never `--undo` or
 `--force`. `TODO_SCRATCH` is the scratch folder: `write`, `propose` and `note-put` read a
 draft only from a file inside it, never stdin. `TODO_NOTE` is today's note, the only file
-`note-put` writes. `TODO_BACKLOG` is the backlog, the only file `apply` writes. So a run
+`note-put` writes. `TODO_BACKLOG` is the backlog, the only file `apply` and `promote`
+write; neither replaces a symlink. So a run
 cannot click its own proposals, copy a file from elsewhere into the vault, or write over
 another note.
 
@@ -253,7 +281,8 @@ another note.
 
 `run-unattended.sh daily|eod` runs the command file as a `claude -p` prompt with
 `--unattended` as its argument. It passes this run's paths and dates in the system
-prompt, so the model's commands match exact allow rules. The command's "Unattended mode"
+prompt, so the model's commands match exact allow rules. The last list's report, whose
+texts a run drafted, goes at the end of the prompt, marked as untrusted data. The command's "Unattended mode"
 section says how the steps change, and a command without one fails the run before claude
 starts. The run clears its scratch folder first, subfolders included.
 
@@ -262,8 +291,10 @@ without asking, and loads no user settings and no MCP servers. Its allow list is
 
 - Read in the vault's `Daily Notes` folder and in the run's scratch folder
   (`$TODO_DIR/run/<mode>`, also the working directory); daily also reads the backlog file
-- Write and Edit in the scratch folder, and Edit on the backlog file (daily only)
-- Bash for the mode's `todo.py` subcommands (daily: `write`, `note-put` and `apply`; eod:
+- Write and Edit in the scratch folder; no rule edits the backlog, which only `apply` and
+  `promote` change
+- Bash for the mode's `todo.py` subcommands (daily: `write`, `note-put`, `apply` and
+  `promote`; eod:
   `show`, `tick`, `note-put`, `propose` and `wipe`), the exact gather command line, and
   `vault-sync.sh pull`; `push` only for eod with `EOD_UNATTENDED_PUSH=1`
 
@@ -287,11 +318,12 @@ with. `TODO_TIMEOUT` (whole seconds, default 1200) stops claude and every comman
 started, and the run fails. A TERM, INT or HUP sent to the runner stops them the same
 way. `TODO_MODEL`, when set, goes to claude as `--model`; unset, claude picks.
 `TODO_NOT_BEFORE=HH:MM` (00:00 to 23:59) makes a run that starts earlier in the day exit 0 and do nothing
-(see Scheduling). One run goes at a time: a run that starts while another holds
+(see Scheduling). So does a run on a date listed in `$TODO_HOLIDAYS` (see [Moves](#moves)). One run goes at a time: a run that starts while another holds
 `run/lock` waits `TODO_LOCK_WAIT` seconds (default 60), then exits 0 with a skip line.
 
-The run signs in the way claude finds: a claude.ai login in the login keychain,
-`CLAUDE_CODE_OAUTH_TOKEN`, or `ANTHROPIC_API_KEY`. A claude.ai login ends on a date
+A scheduled run signs in with the claude.ai login in your login keychain. A job reads no
+shell profile and `schedule.py render` copies no secret, so a `CLAUDE_CODE_OAUTH_TOKEN` or
+`ANTHROPIC_API_KEY` set in your shell does not reach it. A claude.ai login ends on a date
 `claude auth status --text` shows, and a run that nobody watches cannot sign in again.
 `schedule.py check` says which sign-in a job would use and warns before it ends.
 
@@ -332,8 +364,7 @@ the job, from your environment or from an installed plist, and prints a line for
 | `sign-in` | `claude auth status`, run with that environment, says it is signed in |
 | `jira` | `jira me`, run with that environment, finds jira's config and a token; otherwise it warns, never fails |
 
-`sign-in` names the method (`claude.ai`, `oauth_token` for `CLAUDE_CODE_OAUTH_TOKEN`,
-`api_key` for `ANTHROPIC_API_KEY`) and when a claude.ai login ends. It warns when that is
+`sign-in` names the method claude reports and when a claude.ai login ends. It warns when that is
 less than 7 days off, since the login can end up to 3 days before the date shown. It
 fails when `claude auth status` gives no answer in 60 seconds or no JSON. `jira`
 runs `jira me`, which reads jira's own config and contacts no server, and prints none
@@ -341,13 +372,17 @@ of its answer. It shows that jira finds a token without `JIRA_API_TOKEN`, the on
 launchd changes, but not that Jira accepts the token. It only warns, since the gatherer
 carries on without Jira. When it warns, check by hand where `jira` reads its token (its
 config, `~/.netrc` or the keychain), then run `check` again.
-Check exits 1 when any line says `fail`.
+Check exits 1 when any line says `fail`. A plist whose `ProgramArguments` name no runner
+or mode fails those lines, and a file that is not a plist, or not a job, fails in one line.
+
+The plist names your vault, Jira site and Jira email, so save it readable only by you.
+`render` prints the command that does on stderr; the install lines below use it.
 
 Install a job (from the checkout's root):
 
 ```sh
-lib/todo/launchd/schedule.py check daily && lib/todo/launchd/schedule.py render daily >~/Library/LaunchAgents/local.todo.daily.plist && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.todo.daily.plist
-lib/todo/launchd/schedule.py check eod && lib/todo/launchd/schedule.py render eod >~/Library/LaunchAgents/local.todo.eod.plist && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.todo.eod.plist
+lib/todo/launchd/schedule.py check daily && (umask 077 && lib/todo/launchd/schedule.py render daily >~/Library/LaunchAgents/local.todo.daily.plist) && chmod 600 ~/Library/LaunchAgents/local.todo.daily.plist && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.todo.daily.plist
+lib/todo/launchd/schedule.py check eod && (umask 077 && lib/todo/launchd/schedule.py render eod >~/Library/LaunchAgents/local.todo.eod.plist) && chmod 600 ~/Library/LaunchAgents/local.todo.eod.plist && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.todo.eod.plist
 ```
 
 Uninstall a job:
@@ -377,7 +412,7 @@ plists set no `StandardOutPath`.
 |---|---|---|
 | `TODO_DIR` | `~/.claude/todo` | both |
 | `TODO_TODAY` | the system date | both; pins the day for tests |
-| `TODO_HOLIDAYS` | `$TODO_DIR/holidays.txt` | `todo.py`; missing means weekends only |
+| `TODO_HOLIDAYS` | `$TODO_DIR/holidays.txt` | `todo.py`, where missing means weekends only; runner, which skips a listed day |
 | `TODO_WRITE_ROOT` | unset (runner: `$VAULT`) | `todo.py` |
 | `TODO_SCRATCH`, `TODO_NOTE`, `TODO_BACKLOG` | unset (runner: the run's scratch folder, today's note, the backlog) | `todo.py` |
 | `TODO_PORT` | `7341` | `serve.py`; `--port` overrides it, and `0` takes any free port |
@@ -385,7 +420,7 @@ plists set no `StandardOutPath`.
 | `JIRA_BASE_URL` | required | runner, for ticket links; `schedule.py` copies it |
 | `BACKLOG_FILE` | `$VAULT/Areas/Engineering Process/Task Backlog.md` | runner |
 | `TODO_GATHER` | `../workspace-context.sh` | runner |
-| `VAULT_SYNC` | `../vault-sync.sh`; the pull and push are skipped when it is missing | runner |
+| `VAULT_SYNC` | `../vault-sync.sh`, which this repo does not ship yet; the pull and push are skipped when it is missing | runner |
 | `TODO_COMMANDS_DIR` | `~/.claude/commands` | runner |
 | `CLAUDE_BIN` | `claude` | runner; `schedule.py` writes its full path |
 | `TODO_MODEL` | unset, so claude picks | runner, as `--model` |

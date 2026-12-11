@@ -16,4 +16,10 @@ final class ItemTextTests: XCTestCase {
         XCTAssertEqual(parsed.runs, [.text("Open the notes about <img src=x onerror=alert(1)> tags")])
         XCTAssertNil(parsed.estimate)
     }
+
+    func testLinkHostsNameEachSiteALinkGoesToOnce() {
+        let parsed = ItemText("See [github.com/org/repo](https://evil.example/x), [docs](https://docs.example.com/a) and [more](https://evil.example/y)")
+        XCTAssertEqual(parsed.linkHosts, ["evil.example", "docs.example.com"])
+        XCTAssertEqual(ItemText("No links here (~5m)").linkHosts, [])
+    }
 }

@@ -12,6 +12,7 @@ them, and only this script writes them:
 See README.md next to this file for the grammar, the sidecar schema and the lifecycle.
 """
 
+import collections
 import contextlib
 import datetime
 import fcntl
@@ -89,6 +90,15 @@ def umask_mode():
     return 0o666 & ~umask
 
 
+def read_text(path):
+    """A file's text exactly as stored, refused in one line when it is not UTF-8."""
+    try:
+        with open(path, encoding="utf-8", newline="") as f:
+            return f.read()
+    except UnicodeDecodeError:
+        raise Refused(f"not UTF-8 text: {path}")
+
+
 def atomic_write(path, text, mode=0o600):
     """Replace path with text in one step. It keeps its mode; a new file gets mode."""
     folder = os.path.dirname(path) or "."
@@ -99,7 +109,7 @@ def atomic_write(path, text, mode=0o600):
         pass
     fd, tmp = tempfile.mkstemp(dir=folder, prefix=".tmp-")
     try:
-        with os.fdopen(fd, "w") as f:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
             os.fchmod(f.fileno(), mode)
             f.write(text)
         os.replace(tmp, path)
@@ -181,12 +191,23 @@ def words(text):
     return re.findall(r"[a-z0-9]+", text.lower())
 
 
+def norm(text):
+    """The item's text as a key: lowercased, spaces collapsed, without the time estimate or
+    a due or by date. Punctuation and letters outside a-z count, so "Fix C++" and "Fix C#"
+    are different items."""
+    return " ".join(ESTIMATE_RE.sub("", TAG_RE.sub("", text)).lower().split())
+
+
+def digest(text, size):
+    return hashlib.sha1(text.encode()).hexdigest()[:size]
+
+
 def slug(text, count=5):
-    return "-".join(words(text)[:count]) or "item"
+    return "-".join(words(text)[:count]) or "item-" + digest(norm(text), 6)
 
 
 def parse_draft(text, known=None):
-    """Parse a draft into sections. `known` maps an item's words to the id it already has."""
+    """Parse a draft into sections. `known` maps an item's norm() to the id it already has."""
     known = known or {}
     sections = {name: [] for name in SECTIONS}
     current = None
@@ -196,8 +217,10 @@ def parse_draft(text, known=None):
             if current not in sections:
                 raise Refused(f'unknown section "{current}"')
             continue
-        if not line.strip() or current is None:
+        if not line.strip():
             continue
+        if current is None:
+            raise Refused(f"text before the first section heading: {line.strip()}")
         item = parse_item(line)
         if item is None:
             raise Refused(f'not a list item under "{current}": {line.strip()}')
@@ -211,7 +234,7 @@ def parse_draft(text, known=None):
         for kind, value in TAG_RE.findall(item["text"]):
             if not is_date(value):
                 raise Refused(f'bad {kind} date "{value}": {item["text"]}')
-        key = " ".join(words(item["text"]))
+        key = norm(item["text"])
         made = not item["id"] and key not in known
         item["id"] = item["id"] or known.get(key) or slug(item["text"])
         sections[current].append(dict(item, key=key, made=made))
@@ -227,9 +250,9 @@ def parse_draft(text, known=None):
 
 
 def unique_ids(sections):
-    """Give items with different words different ids. A pinned id, or one an item kept from
-    the list it replaces, stays. An id made from the first five words gains a hash of all
-    the words when an item with other words holds it too, so one tick marks one item."""
+    """Give items with different text different ids. A pinned id, or one an item kept from
+    the list it replaces, stays. An id made from the first five words gains a hash of the
+    text when an item with other text holds it too, so one tick marks one item."""
     items = [item for section in sections.values() for item in section]
     keys, kept = {}, {}
     for item in items:
@@ -238,7 +261,7 @@ def unique_ids(sections):
             kept.setdefault(item["id"], set()).add(item["key"])
     for item in items:
         if item["made"] and len(keys[item["id"]]) > 1 and item["key"] not in kept.get(item["id"], ()):
-            item["id"] += "-" + hashlib.sha1(item["key"].encode()).hexdigest()[:6]
+            item["id"] += "-" + digest(item["key"], 6)
     for item in items:
         del item["key"], item["made"]
 
@@ -255,33 +278,42 @@ def render(date, sections):
 
 
 def known_ids():
-    """Words-to-id for the items on the current list, so a rewrite keeps their ticks."""
+    """Text-to-id for the items on the current list, so a rewrite keeps their ids."""
     try:
         _, sections = read_list()
     except Refused:
         return {}
-    return {" ".join(words(i["text"])): i["id"] for items in sections.values() for i in items}
+    return {norm(i["text"]): i["id"] for items in sections.values() for i in items}
 
 
 def read_input(args, usage):
     if len(args) > 1:
         raise Refused(f"usage: todo.py {usage}")
     if args:
-        with open(readable(args[0])) as f:
-            return f.read()
-    if os.environ.get("TODO_SCRATCH"):
+        text = read_text(readable(args[0]))
+    elif os.environ.get("TODO_SCRATCH"):
         raise Refused("will not read stdin with TODO_SCRATCH set, give a file inside it")
-    return sys.stdin.read()
+    else:
+        try:
+            text = sys.stdin.buffer.read().decode("utf-8")
+        except UnicodeDecodeError:
+            raise Refused("not UTF-8 text: stdin")
+    return text[1:] if text.startswith("\ufeff") else text
 
 
 def cmd_write(args):
     sections = parse_draft(read_input(args, "write [DRAFT]"), known_ids())
+    if not any(sections.values()):
+        raise Refused("the draft has no items")
     with locked_state() as state:
         if state["date"] != today().isoformat():
             # A new day that `archive` did not start, as with a list written by hand: the old
             # ticks go. Proposals nobody clicked stay, so they show again until chosen.
             state["date"] = today().isoformat()
             state["ticks"] = {}
+        firsts = first_items(sections)
+        state["ticks"] = {i: t for i, t in state["ticks"].items()
+                          if i in firsts and tick_of(state, firsts[i])}
         atomic_write(list_path(), render(today(), sections))
     print(list_path())
     return 0
@@ -293,14 +325,14 @@ HEADER_RE = re.compile(r"^<!-- todo v1 date:(\d{4}-\d{2}-\d{2}) -->$")
 def read_list():
     """Return (date, sections) from today.md, or (None, empty sections) when there is none."""
     try:
-        with open(list_path()) as f:
-            text = f.read()
+        text = read_text(list_path())
     except FileNotFoundError:
         return None, {name: [] for name in SECTIONS}
     m = HEADER_RE.match(text.split("\n", 1)[0])
     if not m:
         raise Refused(f"{list_path()} has no todo header line")
-    return datetime.date.fromisoformat(m.group(1)), parse_draft(text)
+    body = re.split(r"^(?=## )", text, maxsplit=1, flags=re.MULTILINE)[1:]
+    return datetime.date.fromisoformat(m.group(1)), parse_draft("".join(body))
 
 
 def read_state():
@@ -317,7 +349,36 @@ def read_state():
     return state
 
 
-def row(item, done):
+def first_items(sections, skip=()):
+    """Each id's first item in section order, so an id listed in three sections counts once."""
+    out = {}
+    for name in SECTIONS:
+        if name not in skip:
+            for item in sections[name]:
+                out.setdefault(item["id"], item)
+    return out
+
+
+def text_hash(item):
+    return digest(norm(item["text"]), 12)
+
+
+def tick_of(state, item):
+    """The item's tick, when it was made while the item had the text it has now. A pinned id
+    on a new item does not inherit the old item's tick."""
+    tick = state["ticks"].get(item["id"])
+    if isinstance(tick, dict) and tick.get("hash") == text_hash(item):
+        return tick
+    return None
+
+
+def by_hand(tick):
+    """A tick you made. An unattended run's tick shows as done, but /eod must still propose
+    a move for the item, so dropping it waits for your click."""
+    return tick is not None and tick.get("source") == "hand"
+
+
+def row(item, tick):
     """A display row. `by` is a soft end-of-week target and always reads "by <day>";
     `due` is a hard deadline."""
     tags = dict(TAG_RE.findall(item["text"]))
@@ -327,8 +388,8 @@ def row(item, done):
         when = "due today" if due == today().isoformat() else f"due {short(datetime.date.fromisoformat(due))}"
     elif by:
         when = f"by {short(datetime.date.fromisoformat(by))}"
-    return {"id": item["id"], "text": TAG_RE.sub("", item["text"]), "attrs": item["attrs"], "done": done,
-            "due": due, "by": by, "when": when}
+    return {"id": item["id"], "text": TAG_RE.sub("", item["text"]), "attrs": item["attrs"],
+            "done": tick is not None, "ticked": tick and tick.get("source"), "due": due, "by": by, "when": when}
 
 
 def ordered(rows, day):
@@ -359,20 +420,17 @@ def move_label(m):
 def view():
     date, sections = read_list()
     state = read_state()
-    out, ids = [], []
+    ticks = {i: tick_of(state, item) for i, item in first_items(sections).items()}
+    out = []
     for name in SECTIONS:
-        rows = []
-        for item in sections[name]:
-            rows.append(row(item, item["id"] in state["ticks"]))
-            ids.append(item["id"])
+        rows = [row(item, ticks[item["id"]]) for item in sections[name]]
         if name != "Step-by-step order":
             rows = ordered(rows, today().isoformat())
         out.append({"name": name, "items": rows})
-    unique = list(dict.fromkeys(ids))
     return {
         "date": date.isoformat() if date else None,
-        "done": sum(1 for i in unique if i in state["ticks"]),
-        "total": len(unique),
+        "done": sum(1 for t in ticks.values() if t),
+        "total": len(ticks),
         "sections": out,
         "proposals": [dict(p, text=TAG_RE.sub("", p["text"]), label=move_label(p),
                            choice=p["choice"] and dict(p["choice"], label=move_label(p["choice"])))
@@ -390,11 +448,6 @@ def now():
     return datetime.datetime.now().isoformat(timespec="seconds")
 
 
-def list_ids():
-    _, sections = read_list()
-    return {item["id"] for items in sections.values() for item in items}
-
-
 def cmd_tick(args):
     """tick ID [--undo]"""
     undo = "--undo" in args
@@ -406,9 +459,12 @@ def cmd_tick(args):
         if undo:
             state["ticks"].pop(item_id, None)
             return 0
-        if item_id not in list_ids():
+        item = first_items(read_list()[1]).get(item_id)
+        if item is None:
             raise Refused(f'no item "{item_id}" on the list')
-        state["ticks"][item_id] = now()
+        if not by_hand(tick_of(state, item)):
+            source = "run" if os.environ.get("TODO_RUN") else "hand"
+            state["ticks"][item_id] = {"at": now(), "hash": text_hash(item), "source": source}
     return 0
 
 
@@ -535,8 +591,8 @@ def check_fields(item_id, move, next_date, reason):
         raise Refused(f'"{item_id}" moves to ice and needs a "reason"')
 
 
-def check_move(m, unticked, ticks):
-    if m["id"] in ticks:
+def check_move(m, unticked, hand_ticked):
+    if m["id"] in hand_ticked:
         raise Refused(f'"{m["id"]}" is ticked done and needs no move')
     if m["id"] not in unticked:
         raise Refused(f'no unticked item "{m["id"]}" outside the Radar')
@@ -546,8 +602,8 @@ def check_move(m, unticked, ticks):
 def cmd_propose(args):
     """propose [MOVES]: /eod's moves for unticked items, a JSON list of {id, move, next?, reason?}.
 
-    Every unticked item outside the Radar needs exactly one move; Radar items already live
-    in the backlog. A new proposal for an id replaces the old one. Proposals for ids not in
+    Every item outside the Radar that you did not tick needs exactly one move, including one
+    an unattended run ticked; Radar items already live in the backlog. A new proposal for an id replaces the old one. Proposals for ids not in
     this set stay until someone chooses them.
     """
     moves = read_moves(args)
@@ -555,13 +611,14 @@ def cmd_propose(args):
     if list_date is None:
         raise Refused("no list to propose moves for")
     with locked_state() as state:
-        items = {i["id"]: i for name in SECTIONS if name != "Radar"
-                 for i in sections[name]}
-        unticked = [item_id for item_id in items if item_id not in state["ticks"]]
+        items = first_items(sections, skip=("Radar",))
+        unticked = [i for i, item in items.items() if not by_hand(tick_of(state, item))]
         for m in moves.values():
-            check_move(m, unticked, state["ticks"])
+            check_move(m, unticked, set(items) - set(unticked))
         for item_id in unticked:
             if item_id not in moves:
+                if tick_of(state, items[item_id]):
+                    raise Refused(f'no move for "{item_id}", which the run ticked: propose drop')
                 raise Refused(f'no move for "{item_id}"')
         dated = {m["id"]: resolve(m["id"], m["move"], list_date, m.get("next")) for m in moves.values()}
         kept = [p for p in state["proposals"] if p["id"] not in moves]
@@ -604,23 +661,35 @@ def cmd_choose(args):
 
 
 def cmd_wipe(args):
-    """wipe [--force]: delete today.md and its ticks after /eod has read them. Proposals stay.
+    """wipe [--force]: move today.md and its ticks to archive/<the list's day>/ after /eod
+    has read them. Proposals stay.
 
-    Refuses while an unticked item outside the Radar has no proposed move, since the wipe
-    would lose it. --force wipes anyway.
+    Refuses while an item outside the Radar has neither your tick nor a move proposed for
+    this list, since the wipe would lose it. A tick an unattended run made does not count.
+    --force wipes anyway.
     """
     if args not in ([], ["--force"]):
         raise Refused("usage: wipe [--force]")
     with locked_state() as state:
+        list_date, sections = read_list()
+        if list_date is None:
+            state["ticks"] = {}
+            return 0
         if args != ["--force"]:
-            _, sections = read_list()
-            proposed = {p["id"] for p in state["proposals"]}
-            for item_id in (i["id"] for name in SECTIONS if name != "Radar" for i in sections[name]):
-                if item_id not in state["ticks"] and item_id not in proposed:
-                    raise Refused(f'"{item_id}" is unticked and has no proposed move: propose one, or wipe --force')
+            proposed = {p["id"] for p in state["proposals"] if p.get("proposed_on") == list_date.isoformat()}
+            for item_id, item in first_items(sections, skip=("Radar",)).items():
+                tick = tick_of(state, item)
+                if item_id in proposed or by_hand(tick):
+                    continue
+                if tick:
+                    raise Refused(f'"{item_id}" was ticked by the run, not by you, and has no proposed move: '
+                                  "propose drop, or wipe --force")
+                raise Refused(f'"{item_id}" is unticked and has no proposed move: propose one, or wipe --force')
+        folder = os.path.join(archive_dir(), list_date.isoformat())
+        os.makedirs(folder, exist_ok=True)
+        atomic_write(os.path.join(folder, "today.state.json"), json.dumps(state, indent=2) + "\n")
+        os.replace(list_path(), os.path.join(folder, "today.md"))
         state["ticks"] = {}
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(list_path())
     return 0
 
 
@@ -642,15 +711,15 @@ def cmd_archive(args):
         if day < today():
             folder = os.path.join(archive_dir(), day.isoformat())
             os.makedirs(folder, exist_ok=True)
+            kept = os.path.join(folder, "today.state.json")
             if list_date is not None:
                 os.replace(list_path(), os.path.join(folder, "today.md"))
-            atomic_write(os.path.join(folder, "today.state.json"), json.dumps(state, indent=2) + "\n")
-            ticked = {}
-            for name in SECTIONS:
-                for item in sections[name]:
-                    if item["id"] in state["ticks"]:
-                        ticked.setdefault(item["id"], TAG_RE.sub("", ESTIMATE_RE.sub("", item["text"])))
-            report = {"date": day.isoformat(), "folder": folder, "unread_ticks": list(ticked.values())}
+            if list_date is not None or not os.path.exists(kept):
+                # With no list, /eod's wipe archived it with the state of that moment: keep that.
+                atomic_write(kept, json.dumps(state, indent=2) + "\n")
+            ticked = [TAG_RE.sub("", ESTIMATE_RE.sub("", item["text"]))
+                      for item in first_items(sections).values() if tick_of(state, item)]
+            report = {"date": day.isoformat(), "folder": folder, "unread_ticks": ticked}
             state["date"] = today().isoformat()
             state["ticks"] = {}
     oldest = (today() - datetime.timedelta(days=13)).isoformat()
@@ -665,6 +734,7 @@ def cmd_archive(args):
 # Which backlog heading each move files under, matched by a word in the heading.
 MOVE_SECTION = {"tomorrow": "Scheduled", "today": "Scheduled", "week": "Scheduled",
                 "nextweek": "Scheduled", "warm": "Warm", "ice": "On ice"}
+NEW_HEADING = {"Scheduled": "## 🗓 Scheduled", "Warm": "## 🔥 Warm", "On ice": "## 🧊 On ice"}
 
 
 def backlog_line(proposal):
@@ -680,13 +750,30 @@ def backlog_line(proposal):
 
 
 def file_under(lines, word, entry):
-    """Insert entry after the last non-blank line of the first `## ` section naming word."""
-    start = next((n for n, line in enumerate(lines) if line.startswith("## ") and word in line), None)
-    if start is None:
-        raise Refused(f'backlog has no "{word}" section')
-    end = next((n for n in range(start + 1, len(lines)) if lines[n].startswith("## ")), len(lines))
-    last = max(n for n in range(start, end) if lines[n].strip())
-    lines.insert(last + 1, entry)
+    """Insert entry after the last non-blank line of the first `## ` section naming word,
+    adding that section at the end when the backlog has none. A CRLF backlog stays CRLF."""
+    end = "\r" if lines and lines[0].endswith("\r") else ""
+    span = section_span(lines, word)
+    if span is None:
+        tail = len(lines) - 1 if lines and not lines[-1].strip() else len(lines)
+        lines[tail:tail] = [end, NEW_HEADING[word] + end]
+        span = range(tail + 2, tail + 2)
+    last = max(n for n in range(span.start - 1, span.stop) if lines[n].strip())
+    lines.insert(last + 1, entry + end)
+
+
+def backlog_arg(args, command):
+    """The --backlog PATH a backlog command may write: inside TODO_WRITE_ROOT, the
+    TODO_BACKLOG file when that is set, and never a symlink to somewhere else."""
+    if len(args) != 2 or args[0] != "--backlog":
+        raise Refused(f"usage: {command} --backlog PATH")
+    path = writable(args[1])
+    backlog = os.environ.get("TODO_BACKLOG")
+    if backlog and os.path.realpath(path) != os.path.realpath(backlog):
+        raise Refused(f"will touch only TODO_BACKLOG, not {os.path.realpath(path)}")
+    if os.path.islink(path):
+        raise Refused(f"will not replace a symlink: {path}")
+    return path
 
 
 def cmd_apply(args):
@@ -696,21 +783,16 @@ def cmd_apply(args):
     before the backlog is written, and a line already in the backlog is not filed again,
     so an apply run again after a failure at any step files each move once.
     """
-    if len(args) != 2 or args[0] != "--backlog":
-        raise Refused("usage: apply --backlog PATH")
-    path = writable(args[1])
-    backlog = os.environ.get("TODO_BACKLOG")
-    if backlog and os.path.realpath(path) != os.path.realpath(backlog):
-        raise Refused(f"will file moves only in TODO_BACKLOG, not {os.path.realpath(path)}")
+    path = backlog_arg(args, "apply")
     with locked_state() as state:
         chosen = [p for p in state["proposals"] if p["choice"]]
         for proposal in chosen:
             if proposal["choice"]["move"] != "drop":
                 proposal.setdefault("line", backlog_line(proposal))
         save_state(state)
-        with open(path) as f:
-            lines = f.read().split("\n")
-        due = [p for p in chosen if "line" in p and p["line"] not in lines]
+        lines = read_text(path).split("\n")
+        there = {line.rstrip("\r") for line in lines}
+        due = [p for p in chosen if "line" in p and p["line"] not in there]
         for proposal in due:
             file_under(lines, MOVE_SECTION[proposal["choice"]["move"]], proposal["line"])
         if due:
@@ -720,21 +802,156 @@ def cmd_apply(args):
     return 0
 
 
-def lost_line(old, new):
-    """The first line of old that new does not keep, in order, or None.
+SCHEDULED_RE = re.compile(r"- \[ \] \[(\d{4}-\d{2}-\d{2})\] (.+)")
+RECURRING_RE = re.compile(r"- \[ \] \[every: (\w+)\] (.+) \(last: (\d{4}-\d{2}-\d{2})\)")
+WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 
-    Lines match after trailing spaces are trimmed. A checkbox may change state. Blank
-    lines and empty template bullets (a bare "-" or "- [ ]") are free to go.
+
+def section_span(lines, word):
+    """The line numbers under the first `## ` heading naming word, or None."""
+    start = next((n for n, line in enumerate(lines) if line.startswith("## ") and word in line), None)
+    if start is None:
+        return None
+    end = next((n for n in range(start + 1, len(lines)) if lines[n].startswith("## ")), len(lines))
+    return range(start + 1, end)
+
+
+def recurring_due(every, last, day):
+    if not is_date(last):
+        return False
+    last = datetime.date.fromisoformat(last)
+    if every == "daily":
+        return last < day
+    if every == "weekly":
+        return (day - last).days >= 7
+    if every == "monthly":
+        return (last.year, last.month) < (day.year, day.month)
+    if every in WEEKDAYS:
+        return day.weekday() == WEEKDAYS.index(every) and last != day
+    return False
+
+
+def promoted(lines, day):
+    """The backlog with due Scheduled lines removed and due Recurring lines' (last:) set
+    to day, and what that pulled. Every other byte stays."""
+    out = {"scheduled": [], "recurring": []}
+    drop, bump = set(), {}
+    for n in section_span(lines, "Scheduled") or ():
+        m = SCHEDULED_RE.fullmatch(lines[n].rstrip())
+        if m and is_date(m.group(1)) and m.group(1) <= day.isoformat():
+            drop.add(n)
+            out["scheduled"].append({"date": m.group(1), "text": m.group(2)})
+    for n in section_span(lines, "Recurring") or ():
+        m = RECURRING_RE.fullmatch(lines[n].rstrip())
+        if m and recurring_due(m.group(1).lower(), m.group(3), day):
+            bump[n] = lines[n][:m.start(3)] + day.isoformat() + lines[n][m.end(3):]
+            out["recurring"].append({"every": m.group(1).lower(), "text": m.group(2)})
+    new = [bump.get(n, line) for n, line in enumerate(lines) if n not in drop]
+    # The lost-line guard: what left the file is exactly the pulled lines and the old
+    # forms of the bumped ones, and what arrived is exactly the bumped ones' new forms.
+    gone = collections.Counter(lines) - collections.Counter(new)
+    came = collections.Counter(new) - collections.Counter(lines)
+    if (gone != collections.Counter([lines[n] for n in drop] + [lines[n] for n in bump])
+            or came != collections.Counter(bump.values())):
+        raise Refused("promote would change a line it does not print; the backlog is as it was")
+    return new, out
+
+
+def cmd_promote(args):
+    """promote --backlog PATH: /daily's step that pulls due Scheduled items and spawns due
+    Recurring ones, done here so the run never edits the backlog itself.
+
+    Prints what it pulled as JSON. What it pulled is kept in the sidecar before the backlog
+    is written, so a second promote the same day prints it again, as after a failed run.
     """
-    def key(line):
-        line = re.sub(r"^(\s*[-*] )\[[ xX~-]\]", r"\1[ ]", line.rstrip())
-        return "" if re.fullmatch(r"\s*[-*]( \[ \])?", line) else line
+    path = backlog_arg(args, "promote")
+    day = today()
+    with locked_state() as state:
+        lines = read_text(path).split("\n")
+        new, pulled = promoted(lines, day)
+        record = state.get("promoted")
+        if not (isinstance(record, dict) and record.get("date") == day.isoformat()):
+            record = {"date": day.isoformat(), "scheduled": [], "recurring": []}
+        for kind in ("scheduled", "recurring"):
+            record[kind] += [p for p in pulled[kind] if p not in record[kind]]
+        state["promoted"] = record
+        save_state(state)
+        if new != lines:
+            atomic_write(path, "\n".join(new), umask_mode())
+    print(json.dumps({"scheduled": record["scheduled"], "recurring": record["recurring"]}))
+    return 0
 
-    kept = iter(key(line) for line in new.splitlines())
-    for line in old.splitlines():
-        if key(line) and not any(key(line) == candidate for candidate in kept):
+
+def note_key(line):
+    """A note line as note-put compares it: trailing spaces trimmed, any checkbox state the
+    same, and blank lines and empty template bullets ("-", "- [ ]") all ""."""
+    line = re.sub(r"^(\s*[-*] )\[[ xX~-]\]", r"\1[ ]", line.rstrip())
+    return "" if re.fullmatch(r"\s*[-*]( \[ \])?", line) else line
+
+
+def lost_line(old, new):
+    """The first line of old that new does not keep, in order, or None."""
+    kept = iter(note_key(line) for line in new.split("\n"))
+    for line in old.split("\n"):
+        if note_key(line) and not any(note_key(line) == candidate for candidate in kept):
             return line.rstrip()
     return None
+
+
+# What Obsidian runs or fetches when it shows a note: DataviewJS blocks and inline queries,
+# Templater tags, JavaScript fences, embeds, remote images, and frames or scripts.
+ACTIVE_RE = re.compile(
+    r"dataviewjs|`\$=|<%|%>|^\s*(```|~~~)\s*(js|javascript)\b|!\[\[|!\[[^\]]*\]\(\s*<?[a-z][a-z0-9+.-]*:"
+    r"|<\s*(iframe|script|object|embed)\b", re.IGNORECASE)
+FENCE_RE = re.compile(r" {0,3}(`{3,}|~{3,})\s*([^`\s]*)")
+RUNNING_FENCES = {"dataviewjs", "js", "javascript"}
+# Line breaks that Python's splitlines and Obsidian may read as one, besides LF.
+OTHER_BREAKS = "\r\f\v\x1c\x1d\x1e\x85\u2028\u2029"
+
+
+def running_lines(lines):
+    """The keys of the lines Obsidian would run, counted: those in a dataviewjs or
+    JavaScript fence, its fence lines included, and those inside a Templater tag."""
+    out = collections.Counter()
+    fence, runs, tag = None, False, False
+    for line in lines:
+        running = tag or "<%" in line
+        for token in re.findall(r"<%|%>", line):
+            tag = token == "<%"
+        m = FENCE_RE.match(line)
+        if fence is None and m:
+            fence, runs = m.group(1), m.group(2).lower() in RUNNING_FENCES
+            running = running or runs
+        elif fence is not None:
+            running = running or runs
+            closer = re.fullmatch(r" {0,3}(`{3,}|~{3,})\s*", line)
+            if closer and closer.group(1)[0] == fence[0] and len(closer.group(1)) >= len(fence):
+                fence = None
+        if running and note_key(line):
+            out[note_key(line)] += 1
+    return out
+
+
+def active_line(old, new):
+    """The refusal for a new note that adds a line Obsidian would run or load, or that
+    puts a line inside a block it runs, or None. Lines already there may stay."""
+    old_lines, new_lines = old.split("\n"), new.split("\n")
+    added = collections.Counter(map(note_key, new_lines)) - collections.Counter(map(note_key, old_lines))
+    for line in new_lines:
+        if added[note_key(line)] and ACTIVE_RE.search(line):
+            return f"the new note adds a line Obsidian would run or load: {line.rstrip()}"
+    grew = running_lines(new_lines) - running_lines(old_lines)
+    for line in new_lines:
+        if grew[note_key(line)]:
+            return f"the new note puts a line inside a block Obsidian would run: {line.rstrip()}"
+    return None
+
+
+def plain_note(path):
+    text = read_text(path)
+    if any(c in text for c in OTHER_BREAKS):
+        raise Refused(f"will not write a note with a line break other than LF: {path}")
+    return text
 
 
 def cmd_note_put(args):
@@ -747,16 +964,15 @@ def cmd_note_put(args):
     note = os.environ.get("TODO_NOTE")
     if note and os.path.realpath(dest) != os.path.realpath(note):
         raise Refused(f"will write only TODO_NOTE, not {os.path.realpath(dest)}")
-    with open(src) as f:
-        text = f.read()
+    text = plain_note(src)
     with locked():
-        try:
-            with open(dest) as f:
-                lost = lost_line(f.read(), text)
-        except FileNotFoundError:
-            lost = None
+        old = plain_note(dest) if os.path.exists(dest) else ""
+        lost = lost_line(old, text)
         if lost is not None:
             raise Refused(f"the new note drops a line already there: {lost}")
+        active = active_line(old, text)
+        if active is not None:
+            raise Refused(active)
         atomic_write(dest, text, umask_mode())
     print(dest)
     return 0
@@ -771,6 +987,7 @@ COMMANDS = {
     "wipe": cmd_wipe,
     "archive": cmd_archive,
     "apply": cmd_apply,
+    "promote": cmd_promote,
     "note-put": cmd_note_put,
 }
 
@@ -778,7 +995,7 @@ COMMANDS = {
 # What an unattended run may use, by the TODO_RUN that run-unattended.sh sets. A click, the
 # archive, an untick and a forced wipe are yours alone, so a run steered by what it read
 # cannot make them. The run's allow rules list the same subcommands.
-RUN_COMMANDS = {"daily": {"write", "note-put", "apply"},
+RUN_COMMANDS = {"daily": {"write", "note-put", "apply", "promote"},
                 "eod": {"show", "tick", "note-put", "propose", "wipe"}}
 
 

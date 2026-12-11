@@ -10,9 +10,11 @@ import json
 import os
 import plistlib
 import re
+import shlex
 import shutil
 import subprocess
 import sys
+from xml.parsers.expat import ExpatError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODES = ("daily", "eod")
@@ -77,7 +79,13 @@ def filled(mode):
 
 
 def cmd_render(mode):
-    sys.stdout.buffer.write(plistlib.dumps(filled(mode), sort_keys=False))
+    job = filled(mode)
+    sys.stdout.buffer.write(plistlib.dumps(job, sort_keys=False))
+    # A file the shell creates gets your umask, and one it overwrites keeps its mode.
+    dest = f"~/Library/LaunchAgents/{job['Label']}.plist"
+    me = shlex.quote(os.path.join(HERE, "schedule.py"))
+    print(f"schedule: the plist names your vault and Jira site, so save it readable only by you: "
+          f"(umask 077 && {me} render {mode} >{dest}) && chmod 600 {dest}", file=sys.stderr)
     return 0
 
 
@@ -85,8 +93,17 @@ def launchd_env(job):
     """The environment launchd gives the job: some session values, its PATH, then the plist's."""
     env = {k: os.environ[k] for k in ("HOME", "USER", "LOGNAME", "TMPDIR", "SHELL") if k in os.environ}
     env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
-    env.update(job.get("EnvironmentVariables", {}))
+    values = job.get("EnvironmentVariables")
+    if isinstance(values, dict):
+        env.update((k, v) for k, v in values.items() if isinstance(v, str))
     return env
+
+
+def argument(job, index, what):
+    args = job.get("ProgramArguments")
+    if not isinstance(args, list) or len(args) <= index or not isinstance(args[index], str):
+        raise Refused(f"the plist's ProgramArguments name no {what}")
+    return args[index]
 
 
 def sign_in(env):
@@ -178,13 +195,18 @@ def cmd_check(target):
         job = filled(target)
     else:
         with open(target, "rb") as f:
-            job = plistlib.load(f)
+            try:
+                job = plistlib.load(f)
+            except (ValueError, ExpatError):
+                raise Refused(f"{target} is not a plist") from None
+        if not isinstance(job, dict):
+            raise Refused(f"{target} is not a launchd job")
     env = launchd_env(job)
     results = [
-        checked("runner", lambda: runner(job["ProgramArguments"][1])),
+        checked("runner", lambda: runner(argument(job, 1, "runner"))),
         checked("vault", lambda: vault(env.get("VAULT", ""))),
         checked("links", lambda: links(env.get("JIRA_BASE_URL", ""))),
-        checked("command", lambda: command(env, job["ProgramArguments"][2])),
+        checked("command", lambda: command(env, argument(job, 2, "mode"))),
         checked("claude", lambda: claude(env.get("CLAUDE_BIN") or "claude", env["PATH"])),
     ]
     if results[-1][0] == "ok":

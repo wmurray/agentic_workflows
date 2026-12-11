@@ -141,7 +141,7 @@ private struct ItemRow: View {
             }
             Toggle(isOn: Binding(get: { item.done }, set: { _ in Task { await store.toggle(item) } })) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Words(runs: text.runs, done: item.done)
+                    Words(text: text, done: item.done)
                     chips(text.estimate)
                 }
             }
@@ -163,7 +163,7 @@ private struct ItemRow: View {
 }
 
 struct Words: View {
-    let runs: [ItemText.Run]
+    let text: ItemText
     let done: Bool
 
     var body: some View {
@@ -171,10 +171,12 @@ struct Words: View {
             .foregroundStyle(done ? .secondary : .primary)
             .strikethrough(done)
             .fixedSize(horizontal: false, vertical: true)
+            // A Text holds one tooltip, so it names every site the item links to.
+            .help(text.linkHosts.isEmpty ? "" : "Links to " + text.linkHosts.joined(separator: ", "))
     }
 
     private var attributed: AttributedString {
-        runs.reduce(into: AttributedString()) { out, run in
+        text.runs.reduce(into: AttributedString()) { out, run in
             switch run {
             case .text(let words):
                 out += AttributedString(words)
@@ -214,7 +216,7 @@ private struct MoveCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Words(runs: ItemText(proposal.text).runs, done: false)
+            Words(text: ItemText(proposal.text), done: false)
             why.font(.caption).foregroundStyle(.secondary)
             FlowLayout(spacing: 6) {
                 ForEach(offers, id: \.move) { offer in

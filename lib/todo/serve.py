@@ -69,6 +69,9 @@ WRITES = {"/api/tick": (("id",), tick), "/api/choose": (("id", "move"), choose)}
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
+    def version_string(self):
+        return "todo"
+
     def foreign(self):
         """Refuse a request that names another host: a page on some other site can point
         its own name at 127.0.0.1 and read or write as if it were this page."""

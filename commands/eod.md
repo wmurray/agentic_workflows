@@ -18,10 +18,10 @@ The steps change like this:
 - b. If today's note does not exist, reply `UNATTENDED: fail no note for today` and stop.
 - c. Read what the note already records, as the steps say. Then read the to-do list: `<todo> show` prints it as JSON, with each item's `id`, `text` and `done`, and under `offers` the moves allowed today with their dates. Its `date` is null when there is no list.
 - d. Run the gather command exactly as given. Skip the ICM recall: an unattended run has no MCP servers.
-- e. Find the gaps as the steps say. For each unticked list item the evidence shows done, run `<todo> tick <id>`. Never untick an item.
+- e. Find the gaps as the steps say. For each unticked list item the evidence shows done, run `<todo> tick <id>`. Never untick an item. Your ticks show as done but do not count as the user's: each item you tick still needs a `drop` move in step h, so it leaves only when the user clicks it.
 - f. Skip the step that asks for anything else. Ask nothing, skip the stale-PR check, and never run `pr-bump.sh`.
 - g. Write the whole updated note to `<scratch>/note.md`, then run `<todo> note-put "<scratch>/note.md" "<today's note>"`. Mark a plan checkbox `[x]` when its list item is ticked. note-put writes through a temp file and refuses a note that drops or changes a line already there, though ticking a checkbox is allowed. So add and tick, and keep every line you wrote. If it refuses, fix the draft and run it once more. If it refuses again, reply fail with its message.
-- h. Skip the demotion questions and the Triage sweep, and write nothing to the backlog. When there is a list, propose one destination for each item that is still unticked and not in the Radar, in `<scratch>/moves.json`:
+- h. Skip the demotion questions and the Triage sweep, and write nothing to the backlog. When there is a list, propose one destination for each item outside the Radar that the user did not tick (`show` gives `"ticked": "hand"` for theirs), in `<scratch>/moves.json`:
 
    ```json
    [{"id": "pr-12", "move": "tomorrow"},
@@ -29,8 +29,8 @@ The steps change like this:
     {"id": "thread", "move": "ice", "reason": "waiting on the design review"}]
    ```
 
-   Take each move from `offers`: it holds only the moves allowed today, with their dates already worked out, so never reckon a weekday yourself. Use `tomorrow` for work that is still a priority and `week` for work to finish by the end of this week. On the week's last working day `week` is not offered, so use `nextweek`. Never propose `today`, since the day is over. Use `warm` with a `next` date for ongoing work with no deadline, `ice` with a `reason` for work blocked on someone or something, and `drop` for work that no longer matters. `propose` refuses a move that today does not offer. Then run `<todo> propose "<scratch>/moves.json"`. Nothing is filed now: You pick in the to-do panel, and the next `/daily` files only what you picked.
-- i. Then run `<todo> wipe` to clear the list. It refuses while an unticked item has no proposed move: propose one and run it again, and never pass `--force`. Skip propose when nothing is left unticked, and skip propose and wipe when `show` gave no list.
+   Take each move from `offers`: it holds only the moves allowed today, with their dates already worked out, so never reckon a weekday yourself. Use `tomorrow` for work that is still a priority and `week` for work to finish by the end of this week. On the week's last working day `week` is not offered, so use `nextweek`. Never propose `today`, since the day is over. Use `warm` with a `next` date for ongoing work with no deadline, `ice` with a `reason` for work blocked on someone or something, and `drop` for work that no longer matters or that you ticked done in step e. `propose` refuses a move that today does not offer. Then run `<todo> propose "<scratch>/moves.json"`. Nothing is filed now: You pick in the to-do panel, and the next `/daily` files only what you picked.
+- i. Then run `<todo> wipe` to clear the list. It moves the list to the archive, and refuses while an item the user did not tick has no move proposed for this list: propose one and run it again, and never pass `--force`. Skip propose when the user ticked every item, and skip propose and wipe when `show` gave no list.
 - j. Never push unless the system prompt says `push: yes`. Then run `<vault sync> push` at the end, unless today is Friday.
 
 The result line says what happened, like `UNATTENDED: ok updated 2026-12-10-Thursday, 5 of 9 done, 4 moves proposed`.

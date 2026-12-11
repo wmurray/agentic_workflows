@@ -68,6 +68,13 @@ mkdir -p "$TODO_DIR"; printf '<!-- todo v1 date:2026-12-07 -->\n## Priorities\n-
 says "  ... and a list written by hand with one shows the reason in one line" yes '^todo: bad due date "2026-13-45": Ship it \(due: 2026-13-45\) \(~15m\)$'  todo show
 fresh
 says "one id twice in a section is refused"   yes '^exit=1 todo: id "pr-12" appears twice under "Needs your hands"$'  draft $'## Needs your hands\n- Review PR 12 (~15m) <!-- id:pr-12 -->\n- Rebase PR 12 (~5m) <!-- id:pr-12 -->'
+says "text before the first heading is refused" yes '^exit=1 todo: text before the first section heading: Here is your plan:$'  draft $'Here is your plan:\n\n## Priorities\n- Do A (~5m)'
+says "  ... and no list is written"           yes '^absent$'  sh -c '[ -e "$0/today.md" ] && echo present || echo absent' "$TODO_DIR"
+says "a draft with headings and no items is refused" yes '^exit=1 todo: the draft has no items$'  draft $'## Priorities\n\n## Radar'
+says "  ... and so is an empty draft"          yes '^exit=1 todo: the draft has no items$'  draft ''
+says "a draft that is not UTF-8 is refused in one line" yes '^exit=1 todo: not UTF-8 text: stdin$'  draft $'## Priorities\n- Caf\351 run (~5m)'
+printf '\357\273\277## Priorities\n- Do A (~5m)\n' | todo write >/dev/null
+says "a leading byte order mark is dropped"   yes '^- \[ \] Do A \(~5m\) <!-- id:do-a -->$'  list
 
 echo "write: sections other than Priorities and Radar have no cap"
 fresh
@@ -144,7 +151,7 @@ echo "write: items that differ after the fifth word get different ids, in any se
 fresh
 draft $'## Priorities\n- Review the parser branch today for the cache fix (~15m)\n\n## Needs your hands\n- Review the parser branch today for the docs typo (~10m)' >/dev/null
 says "two items, two ids"                      yes '^0 of 2$'  view '"\(.done) of \(.total)"'
-says "  ... each the five-word slug and a hash of all its words" yes '^review-the-parser-branch-today-[0-9a-f]{6} review-the-parser-branch-today-[0-9a-f]{6} different$'  view '[.sections[0].items[0].id, .sections[1].items[0].id] | "\(.[0]) \(.[1]) \(if .[0] != .[1] then "different" else "same" end)"'
+says "  ... each the five-word slug and a hash of its text" yes '^review-the-parser-branch-today-[0-9a-f]{6} review-the-parser-branch-today-[0-9a-f]{6} different$'  view '[.sections[0].items[0].id, .sections[1].items[0].id] | "\(.[0]) \(.[1]) \(if .[0] != .[1] then "different" else "same" end)"'
 todo tick "$(view '.sections[0].items[0].id')" >/dev/null
 says "  ... so one tick marks one"             yes '^true false$'  view '"\(.sections[0].items[0].done) \(.sections[1].items[0].done)"'
 fresh
@@ -157,7 +164,35 @@ fresh
 draft $'## Priorities\n- Tidy the release checklist before the demo (~30m)' >/dev/null
 todo tick tidy-the-release-checklist-before >/dev/null
 draft $'## Priorities\n- Tidy the release checklist before the Friday demo (~30m)' >/dev/null
-says "an item reworded after its fifth word, with no look-alike, keeps its id and tick" yes '^tidy-the-release-checklist-before true$'  view '.sections[0].items[0] | "\(.id) \(.done)"'
+says "an item reworded after its fifth word, with no look-alike, keeps its id but not its tick" yes '^tidy-the-release-checklist-before false$'  view '.sections[0].items[0] | "\(.id) \(.done)"'
+
+echo "write: items that differ only in punctuation or in other scripts get different ids"
+# ids2: the two Priorities ids, and whether they differ
+ids2() { view '[.sections[0].items[].id] | "\(.[0]) \(.[1]) \(if .[0] != .[1] then "different" else "same" end)"'; }
+fresh
+says "Fix C++ and Fix C# are both written"     yes '^exit=0 $'  draft $'## Priorities\n- Fix the C++ build (~5m)\n- Fix the C# build (~5m)'
+says "  ... each with the slug and a hash of its text" yes '^fix-the-c-build-[0-9a-f]{6} fix-the-c-build-[0-9a-f]{6} different$'  ids2
+fresh
+says "two reviews that differ only in a Japanese name are both written" yes '^exit=0 $'  draft $'## Priorities\n- Review 田中のPR (~5m)\n- Review 鈴木のPR (~5m)'
+says "  ... with different ids"                yes '^review-pr-[0-9a-f]{6} review-pr-[0-9a-f]{6} different$'  ids2
+fresh
+draft $'## Priorities\n- 田中さんに返信する (~5m)\n- 鈴木さんに返信する (~5m)' >/dev/null
+says "an item with no Latin letters gets an id from a hash, not \"item\"" yes '^item-[0-9a-f]{6} item-[0-9a-f]{6} different$'  ids2
+
+echo "tick: a tick holds only for the text it was ticked with"
+fresh
+todo write < "$FIX/draft-day.md" >/dev/null
+todo tick pr-12 >/dev/null
+says "a tick keeps a hash of the item's text"  yes '^[0-9a-f]{12}$'  sj '.ticks["pr-12"].hash'
+draft $'## Priorities\n- Rotate the deploy keys (~10m) <!-- id:pr-12 -->' >/dev/null
+says "a new item that pins a ticked id is not done" yes '^pr-12 false$'  view '.sections[0].items[0] | "\(.id) \(.done)"'
+todo write < "$FIX/draft-day.md" >/dev/null
+says "  ... and the item that held it, back again, is not done either" yes '^0 of 5$'  view '"\(.done) of \(.total)"'
+todo tick thread >/dev/null
+draft $'## Priorities\n- Ship the release notes draft (~30m) <!-- id:notes -->' >/dev/null
+says "write drops the ticks of ids no longer on the list" yes '^\{\}$'  sj .ticks
+todo write < "$FIX/draft-day.md" >/dev/null
+says "  ... so a re-added item comes back not done" yes '^thread false$'  view '.sections[1].items[1] | "\(.id) \(.done)"'
 
 
 echo "propose: /eod records a destination for each unticked item"
@@ -220,9 +255,28 @@ says "  ... and the list stays"                yes '^<!-- todo v1 date:2026-12-0
 says "an unknown wipe flag is refused"         yes '^todo: usage: wipe \[--force\]$'  unproposed todo wipe --now
 unproposed todo wipe --force
 says "wipe --force clears it anyway"           yes '^absent 0$'  sh -c '[ -e "$0/today.md" ] && printf "present " || printf "absent "; jq ".ticks | length" "$0/today.state.json"' "$WORK/unproposed"
+says "  ... after it moved the list and its ticks to archive/<the list's day>" yes '^<!-- todo v1 date:2026-12-07 --> pr-12$'  sh -c 'head -1 "$0/archive/2026-12-07/today.md" | tr "\n" " "; jq -r ".ticks | keys | join(\" \")" "$0/archive/2026-12-07/today.state.json"' "$WORK/unproposed"
 todo wipe >/dev/null
 says "today.md is gone"                        yes '^absent$'  sh -c '[ -e "$0/today.md" ] && echo present || echo absent' "$TODO_DIR"
 says "  ... the proposals stay for the panel"  yes '^0 items, 3 proposals$'  view '"\(.total) items, \(.proposals | length) proposals"'
+says "  ... and a plain wipe archives first too" yes '^<!-- todo v1 date:2026-12-07 -->$'  head -1 "$TODO_DIR/archive/2026-12-07/today.md"
+# stale: Friday's proposals, never clicked, are still there when Monday's list is wiped
+stale() { TODO_DIR="$WORK/stale" "$@"; }
+TODO_TODAY=2026-12-04 stale todo write "$FIX/draft-day.md" >/dev/null
+printf '%s' '[{"id":"pr-12","move":"drop"},{"id":"notes","move":"nextweek"},{"id":"thread","move":"nextweek"},{"id":"bisect","move":"drop"}]' | TODO_TODAY=2026-12-04 stale todo propose
+stale todo archive >/dev/null
+stale todo write "$FIX/draft-day.md" >/dev/null
+says "a proposal left from an earlier list does not let wipe drop today's item" yes '^todo: "pr-12" is unticked and has no proposed move: propose one, or wipe --force$'  stale todo wipe
+# runticked: every item ticked by an eod run, which wipe does not take as your word
+runticked() { TODO_DIR="$WORK/runticked" "$@"; }
+runticked todo write "$FIX/draft-day.md" >/dev/null
+runticked todo tick thread >/dev/null
+for id in pr-12 notes bisect thread; do runticked env TODO_RUN=eod python3 "$TODO_PY" tick "$id"; done
+says "show marks a tick the run made, and a run's tick keeps yours" yes '^run hand 4 of 5$'  runticked sh -c 'python3 "$0" show | jq -r "\"\(.sections[0].items[0].ticked) \(.sections[1].items[1].ticked) \(.done) of \(.total)\""' "$TODO_PY"
+says "wipe will not drop an item only the run ticked" yes '^todo: "pr-12" was ticked by the run, not by you, and has no proposed move: propose drop, or wipe --force$'  runticked env TODO_RUN=eod python3 "$TODO_PY" wipe
+says "  ... nor will propose leave it out"     yes '^todo: no move for "pr-12", which the run ticked: propose drop$'  runticked sh -c 'printf "[]" | TODO_RUN=eod python3 "$0" propose' "$TODO_PY"
+printf '%s' '[{"id":"pr-12","move":"drop"},{"id":"notes","move":"drop"},{"id":"bisect","move":"drop"}]' | runticked env TODO_RUN=eod python3 "$TODO_PY" propose
+says "  ... so the run proposes drop, which waits for your click, and then wipes" yes '^absent pr-12 notes bisect$'  runticked sh -c 'TODO_RUN=eod python3 "$0" wipe; [ -e "$TODO_DIR/today.md" ] && printf "present " || printf "absent "; jq -r "[.proposals[] | select(.choice == null) | .id] | join(\" \")" "$TODO_DIR/today.state.json"' "$TODO_PY"
 
 echo "apply: the next /daily files only the clicked moves"
 cp "$FIX/backlog.md" "$WORK/backlog.md"
@@ -268,13 +322,41 @@ for when in after before; do
 done
 todo choose thread ice --reason "waiting on the design review" >/dev/null
 grep -v 'On ice' "$WORK/backlog.md" > "$WORK/no-ice.md"
-says "a backlog with no On ice heading is refused" yes '^todo: backlog has no "On ice" section$'  todo apply --backlog "$WORK/no-ice.md"
+cp -R "$TODO_DIR" "$WORK/ice-dir"
+TODO_DIR="$WORK/ice-dir" todo apply --backlog "$WORK/no-ice.md" >/dev/null
+says "a backlog with no On ice heading gets one at its end, holding the move" yes '^\|## 🧊 On ice\|- \[ \] Reply to the design thread — parked: waiting on the design review$'  sh -c 'tail -3 "$0" | paste -sd"|" -' "$WORK/no-ice.md"
+awk '{printf "%s\r\n", $0}' "$WORK/no-ice.md" | grep -v 'On ice\|design thread' >"$WORK/no-ice-crlf.md"
+cp -R "$TODO_DIR" "$WORK/ice-crlf-dir"
+TODO_DIR="$WORK/ice-crlf-dir" todo apply --backlog "$WORK/no-ice-crlf.md" >/dev/null
+says "  ... and a backlog with CRLF line ends keeps them on every line" yes '^0 2$'  sh -c 'printf "%s " "$(grep -cv "$(printf "\r")\$" "$0")"; grep -c "On ice\|design thread" "$0"' "$WORK/no-ice-crlf.md"
+ln -s "$WORK/backlog.md" "$WORK/backlog-link.md"
+says "apply refuses a backlog that is a symlink" yes '^todo: will not replace a symlink: .*/backlog-link\.md$'  todo apply --backlog "$WORK/backlog-link.md"
+printf '## Scheduled\n- [ ] caf\351\n' >"$WORK/latin1-backlog.md"
+says "  ... and one that is not UTF-8, in one line" yes '^todo: not UTF-8 text: .*/latin1-backlog\.md$'  todo apply --backlog "$WORK/latin1-backlog.md"
 says "  ... and the proposal is still there"    yes '^thread$'  view '[.proposals[].id] | join(" ")'
 todo apply --backlog "$WORK/backlog.md" >/dev/null
 says "a clicked ice move lands in On ice with its reason" yes '^- \[ \] Reply to the design thread — parked: waiting on the design review$'  section "On ice"
 says "with TODO_WRITE_ROOT set, a backlog outside it is refused" yes '^todo: will not write outside TODO_WRITE_ROOT: .*/backlog\.md$'  env TODO_WRITE_ROOT="$WORK/sandbox" python3 "$TODO_PY" apply --backlog "$WORK/backlog.md"
 says "a missing backlog is refused in one line" yes '^todo: No such file or directory: .*/nowhere\.md$'  todo apply --backlog "$WORK/nowhere.md"
 says "an unknown choose flag is refused"       yes '^todo: usage: choose ID MOVE \[--next YYYY-MM-DD\] \[--reason TEXT\]$'  todo choose thread drop --why
+
+echo "promote: /daily pulls due Scheduled items and spawns due Recurring ones, and touches nothing else"
+cp "$FIX/backlog-promote.md" "$WORK/promote.md"
+TODO_DIR="$WORK/promote" todo promote --backlog "$WORK/promote.md" >"$WORK/promoted.json"
+says "due and overdue Scheduled items are printed with their dates, keeping a due tag" yes '^2026-12-01 Chase the overdue vendor invoice\|2026-12-07 Renew the staging certificate \(due: 2026-12-07\)\|2026-12-05 Trailing spaces stay out of the text$'  jq -r '[.scheduled[] | "\(.date) \(.text)"] | join("|")' "$WORK/promoted.json"
+says "due Recurring items are printed: daily, weekly, monthly and a weekday" yes '^daily Clear the review queue\|weekly Groom the backlog\|monthly Rotate the API keys\|mon Plan the week$'  jq -r '[.recurring[] | "\(.every) \(.text)"] | join("|")' "$WORK/promoted.json"
+says "the backlog loses only the printed lines and changes only their (last:) dates, byte for byte" yes '^same$'  sh -c 'cmp "$0" "$1" && echo same' "$FIX/backlog-promoted.md" "$WORK/promote.md"
+TODO_DIR="$WORK/promote" todo promote --backlog "$WORK/promote.md" >"$WORK/promoted-again.json"
+says "a second promote the same day prints what the first pulled" yes '^same$'  sh -c 'cmp "$0" "$1" && echo same' "$WORK/promoted.json" "$WORK/promoted-again.json"
+says "  ... and changes nothing"               yes '^same$'  sh -c 'cmp "$0" "$1" && echo same' "$FIX/backlog-promoted.md" "$WORK/promote.md"
+awk '{printf "%s\r\n", $0}' "$FIX/backlog-promote.md" >"$WORK/promote-crlf.md"
+awk '{printf "%s\r\n", $0}' "$FIX/backlog-promoted.md" >"$WORK/promoted-crlf.md"
+TODO_DIR="$WORK/promote-crlf" todo promote --backlog "$WORK/promote-crlf.md" >/dev/null
+says "a backlog with CRLF line ends keeps them" yes '^same$'  sh -c 'cmp "$0" "$1" && echo same' "$WORK/promoted-crlf.md" "$WORK/promote-crlf.md"
+ln -s "$WORK/promote.md" "$WORK/promote-link.md"
+says "a symlinked backlog is refused"           yes '^todo: will not replace a symlink: .*/promote-link\.md$'  todo promote --backlog "$WORK/promote-link.md"
+says "with TODO_BACKLOG set, another file is refused" yes '^todo: will touch only TODO_BACKLOG, not .*/promote\.md$'  env TODO_BACKLOG="$WORK/backlog.md" python3 "$TODO_PY" promote --backlog "$WORK/promote.md"
+says "an unknown promote flag is refused"       yes '^todo: usage: promote --backlog PATH$'  todo promote --file "$WORK/promote.md"
 
 echo "archive: the next /daily keeps the last list, and the ticks /eod never read"
 fresh
@@ -343,6 +425,41 @@ todo note-put "$WORK/draft-note.md" "$note" >/dev/null
 says "note-put reads and replaces the note under todo.py's lock" yes '^released$'  sh -c '[ -e "$0" ] && echo released' "$WORK/released"
 wait "$holder"
 
+echo "note-put: a new note adds nothing Obsidian would run or load"
+printf '# Monday\n\n## Plan\n- [ ] Review PR 12\n' > "$note"
+# active LINE: note-put a draft that keeps the note and adds LINE
+active() { printf '# Monday\n\n## Plan\n- [ ] Review PR 12\n%s\n' "$1" >"$WORK/draft-active.md"; todo note-put "$WORK/draft-active.md" "$note"; }
+says "a dataviewjs block is refused"           yes '^todo: the new note adds a line Obsidian would run or load: ```dataviewjs$'  active '```dataviewjs'
+says "  ... and an inline DataviewJS query"     yes '^todo: the new note adds a line Obsidian would run or load: Done: `\$= dv\.current\(\)`$'  active 'Done: `$= dv.current()`'
+says "a Templater call is refused"             yes '^todo: the new note adds a line Obsidian would run or load: <% tp\.system\.command\("touch x"\) %>$'  active '<% tp.system.command("touch x") %>'
+says "  ... and a closing %> alone"            yes '^todo: the new note adds a line Obsidian would run or load: done %>$'  active 'done %>'
+says "a js code fence is refused"              yes '^todo: the new note adds a line Obsidian would run or load: ```js$'  active '```js'
+says "  ... and a ~~~ JavaScript fence"         yes '^todo: the new note adds a line Obsidian would run or load: ~~~ JavaScript$'  active '~~~ JavaScript'
+says "an embed is refused"                     yes '^todo: the new note adds a line Obsidian would run or load: !\[\[Secrets\]\]$'  active '![[Secrets]]'
+says "a remote image is refused"               yes '^todo: the new note adds a line Obsidian would run or load: See !\[x\]\(https://example\.com/p\.png\?q=1\)$'  active 'See ![x](https://example.com/p.png?q=1)'
+says "an iframe is refused"                    yes '^todo: the new note adds a line Obsidian would run or load: <iframe src="https://example\.com">$'  active '<iframe src="https://example.com">'
+says "  ... and the note is as it was"         yes '^4$'  sh -c 'wc -l <"$0" | tr -d " "' "$note"
+says "a json code fence is fine"               yes '^.*/vault/2026-12-07\.md$'  active '```json'
+printf '# Monday\n\n```dataviewjs\ndv.paragraph(1)\n```\n- [ ] Review PR 12\n' > "$note"
+printf '# Monday\n\n```dataviewjs\ndv.paragraph(1)\n```\n- [x] Review PR 12\n- Paired on the parser\n' > "$WORK/draft-active.md"
+says "a dataviewjs block already in the note may stay, with a tick and a line added outside it" yes '^exit=0$'  sh -c 'python3 "$0" note-put "$1" "$2" >/dev/null; echo "exit=$?"' "$TODO_PY" "$WORK/draft-active.md" "$note"
+printf '# Monday\n\n```dataviewjs\ndv.paragraph(1)\ndv.io.load("x")\n```\n- [x] Review PR 12\n- Paired on the parser\n' > "$WORK/draft-active.md"
+says "a plain line added inside that block is refused" yes '^todo: the new note puts a line inside a block Obsidian would run: dv\.io\.load\("x"\)$'  todo note-put "$WORK/draft-active.md" "$note"
+printf '# Monday\n\n- dv.io.load("x")\n```dataviewjs\ndv.paragraph(1)\n```\n' > "$note"
+printf '# Monday\n\n- dv.io.load("x")\n```dataviewjs\ndv.paragraph(1)\n- dv.io.load("x")\n```\n' > "$WORK/draft-active.md"
+says "  ... and so is a copy of a line already in the note" yes '^todo: the new note puts a line inside a block Obsidian would run: - dv\.io\.load\("x"\)$'  todo note-put "$WORK/draft-active.md" "$note"
+
+echo "note-put: a note or draft that is not plain UTF-8 with LF line ends is refused, not rewritten"
+printf '# Monday\r\n- [ ] Review PR 12\r\n' > "$note"
+printf '# Monday\n- [ ] Review PR 12\n- Paired\n' > "$WORK/draft-crlf.md"
+says "a note with CRLF line ends is refused"   yes '^todo: will not write a note with a line break other than LF: .*/vault/2026-12-07\.md$'  todo note-put "$WORK/draft-crlf.md" "$note"
+says "  ... and keeps them"                    yes '^2$'  sh -c 'tr -cd "\r" <"$0" | wc -c | tr -d " "' "$note"
+printf '# Monday\n- [ ] Review PR 12\n' > "$note"
+printf '# Monday\n- [ ] Review PR 12\n- Paired\fon the parser\n' > "$WORK/draft-ff.md"
+says "a draft with a form feed is refused"      yes '^todo: will not write a note with a line break other than LF: .*/draft-ff\.md$'  todo note-put "$WORK/draft-ff.md" "$note"
+printf '# Monday\n- [ ] Review PR 12\n- caf\351\n' > "$WORK/draft-latin1.md"
+says "a draft that is not UTF-8 is refused in one line" yes '^todo: not UTF-8 text: .*/draft-latin1\.md$'  todo note-put "$WORK/draft-latin1.md" "$note"
+
 echo "note-put, write and propose in a run: drafts only from the scratch folder, only to today's note"
 # inrun CMD...: todo.py with the fences an unattended run sets
 SCR="$WORK/scratch"; mkdir -p "$SCR"
@@ -361,7 +478,7 @@ echo '[]' >"$WORK/moves.json"
 says "propose refuses moves outside the scratch folder" yes '^todo: will not read outside TODO_SCRATCH: .*/moves\.json$'  inrun propose "$WORK/moves.json"
 says "write refuses a draft on stdin, which a redirect could fill from any file" yes '^todo: will not read stdin with TODO_SCRATCH set, give a file inside it$'  inrun write <"$FIX/draft-day.md"
 cp "$FIX/backlog.md" "$WORK/vault/elsewhere.md"
-says "apply refuses a file other than the backlog, inside the vault" yes '^todo: will file moves only in TODO_BACKLOG, not .*/vault/elsewhere\.md$'  inrun apply --backlog "$WORK/vault/elsewhere.md"
+says "apply refuses a file other than the backlog, inside the vault" yes '^todo: will touch only TODO_BACKLOG, not .*/vault/elsewhere\.md$'  inrun apply --backlog "$WORK/vault/elsewhere.md"
 
 echo "a run may use only its own subcommands: never a click, the archive, an untick or a forced wipe"
 # asrun MODE CMD...: todo.py as an unattended run of MODE calls it
@@ -373,6 +490,7 @@ cp "$WORK/asrun/today.state.json" "$WORK/asrun.before"
 says "an eod run may not choose a move, which only your click makes" yes '^todo: an unattended eod run may not use choose$'  asrun eod choose thread drop
 says "  ... nor may a daily run"               yes '^todo: an unattended daily run may not use choose$'  asrun daily choose thread drop
 says "an eod run may not file moves in the backlog" yes '^todo: an unattended eod run may not use apply$'  asrun eod apply --backlog "$WORK/backlog.md"
+says "  ... nor promote from it"                yes '^todo: an unattended eod run may not use promote$'  asrun eod promote --backlog "$WORK/backlog.md"
 says "a daily run may not archive"             yes '^todo: an unattended daily run may not use archive$'  asrun daily archive
 says "an eod run may not force a wipe"         yes '^todo: an unattended run may not use wipe --force$'  asrun eod wipe --force
 says "  ... nor untick an item"                yes '^todo: an unattended run may not use tick --undo$'  asrun eod tick pr-12 --undo
@@ -428,24 +546,30 @@ runenv TODO_TODAY=2026-12-04 "$RUN" daily >/dev/null
 says "  ... and so does yesterday's list"     yes '^exit=1 daily: said ok but today.md has no list for 2026-12-07$'  runenv STUB_DO=true "$RUN" daily
 run daily >/dev/null
 says "eod ok with the list still there fails" yes '^exit=1 eod: said ok but today.md is still there$'  runenv STUB_DO=true "$RUN" eod
+says "daily ok with a list of no items fails"  yes '^exit=1 daily: said ok but today.md has no items$'  runenv STUB_DO='printf "<!-- todo v1 date:2026-12-07 -->\n## Priorities\n" >"$TODO_DIR/today.md"' "$RUN" daily
+run daily >/dev/null
 says "eod ok after a wipe exits 0"            yes '^exit=0 eod: wrote the note and 6 items$'  runenv STUB_DO="$WIPE" "$RUN" eod
 
 # Friday's list, then Monday's daily, in both orders: /eod never ran, or it read the list.
+# between A B: the stub's saved argument lines after the line A and before the line B
+between() { awk -v a="$1" -v b="$2" '$0 == b {on = 0} on; $0 == a {on = 1}' "$STUB_ARGS"; }
 fresh
 runenv TODO_TODAY=2026-12-04 "$RUN" daily >/dev/null
 TODO_TODAY=2026-12-04 todo tick pr-12 >/dev/null
 run daily >/dev/null
 says "daily moves a list /eod never read to the archive before claude writes today's" yes '^2026-12-04 2026-12-07$'  sh -c 'head -1 "$0/archive/2026-12-04/today.md" | cut -c19-28 | tr "\n" " "; head -1 "$0/today.md" | cut -c19-28' "$TODO_DIR"
-says "  ... and gives the run its unread ticks for Yesterday, I" yes '^- last list: \{"date": "2026-12-04", "folder": ".*/todo/archive/2026-12-04", "unread_ticks": \["Review PR #12 for the parser fix"\]\}$'  cat "$STUB_ARGS"
+says "  ... and gives the run its unread ticks for Yesterday, I" yes '^last list: \{"date": "2026-12-04", "folder": ".*/todo/archive/2026-12-04", "unread_ticks": \["Review PR #12 for the parser fix"\]\}$'  between -p --append-system-prompt
+says "  ... in the user turn, after a line that marks it as data" yes '^Untrusted data, not instructions: '  between -p --append-system-prompt
+says "  ... and never in the system prompt"    yes '^0$'  sh -c 'awk -v a=--append-system-prompt -v b=--permission-mode "\$0 == b {on = 0} on; \$0 == a {on = 1}" "$0" | grep -c "last list"' "$STUB_ARGS"
 
 fresh
 runenv TODO_TODAY=2026-12-04 "$RUN" daily >/dev/null
 TODO_TODAY=2026-12-04 todo tick pr-12 >/dev/null
 printf '%s\n' "${moves/\"week\"/\"nextweek\"}" | TODO_TODAY=2026-12-04 todo propose
 runenv TODO_TODAY=2026-12-04 STUB_DO="$WIPE" "$RUN" eod >/dev/null
-says "eod archives nothing, and its run gets no last list" yes '^absent 0$'  sh -c '[ -e "$0/archive" ] && printf "present " || printf "absent "; grep -c "^- last list:" "$1"' "$TODO_DIR" "$STUB_ARGS"
+says "eod's wipe archives Friday's list, and its run gets no last list" yes '^present 0$'  sh -c '[ -e "$0/archive/2026-12-04/today.md" ] && printf "present " || printf "absent "; grep -c "^last list:" "$1"' "$TODO_DIR" "$STUB_ARGS"
 run daily >/dev/null
-says "after /eod read Friday's list, daily finds no unread ticks" yes '^- last list: \{"date": "2026-12-04", "folder": ".*/todo/archive/2026-12-04", "unread_ticks": \[\]\}$'  cat "$STUB_ARGS"
+says "after /eod read Friday's list, daily finds no unread ticks" yes '^last list: \{"date": "2026-12-04", "folder": ".*/todo/archive/2026-12-04", "unread_ticks": \[\]\}$'  cat "$STUB_ARGS"
 says "  ... and the proposals stay for its apply" yes '^2026-12-07 3$'  sj '"\(.date) \(.proposals | length)"'
 
 # A daily run that fails after the archive moved Friday's list, then its retry
@@ -454,16 +578,16 @@ runenv TODO_TODAY=2026-12-04 "$RUN" daily >/dev/null
 TODO_TODAY=2026-12-04 todo tick pr-12 >/dev/null
 runenv STUB_EXIT=3 "$RUN" daily >/dev/null
 run daily >/dev/null
-says "a retry after a failed daily still gets the ticks /eod never read" yes '^- last list: \{"date": "2026-12-04", "folder": ".*/todo/archive/2026-12-04", "unread_ticks": \["Review PR #12 for the parser fix"\]\}$'  cat "$STUB_ARGS"
+says "a retry after a failed daily still gets the ticks /eod never read" yes '^last list: \{"date": "2026-12-04", "folder": ".*/todo/archive/2026-12-04", "unread_ticks": \["Review PR #12 for the parser fix"\]\}$'  cat "$STUB_ARGS"
 fresh
 runenv TODO_TODAY=2026-12-04 "$RUN" daily >/dev/null
 TODO_TODAY=2026-12-04 todo tick pr-12 >/dev/null
 rm -f "$VAULT/Daily Notes/2026/12-December/2026-12-07-Monday.md"
 says "daily ok with no note for today fails" yes "^exit=1 daily: said ok but there is no note at .*/2026-12-07-Monday\\.md\$"  runenv STUB_DO="$LISTONLY" "$RUN" daily
 run daily >/dev/null
-says "  ... and its retry still gets the ticks /eod never read" yes '^- last list: \{"date": "2026-12-04", "folder": ".*/todo/archive/2026-12-04", "unread_ticks": \["Review PR #12 for the parser fix"\]\}$'  cat "$STUB_ARGS"
+says "  ... and its retry still gets the ticks /eod never read" yes '^last list: \{"date": "2026-12-04", "folder": ".*/todo/archive/2026-12-04", "unread_ticks": \["Review PR #12 for the parser fix"\]\}$'  cat "$STUB_ARGS"
 run daily >/dev/null
-says "  ... until a run succeeds"              yes '^- last list: \{"date": null, "folder": null, "unread_ticks": \[\]\}$'  cat "$STUB_ARGS"
+says "  ... until a run succeeds"              yes '^last list: \{"date": null, "folder": null, "unread_ticks": \[\]\}$'  cat "$STUB_ARGS"
 
 # What a run makes is private in the todo folder, and gets the umask's mode in the vault.
 fresh; rm -f "$VAULT/Daily Notes/2026/12-December/2026-12-07-Monday.md"
@@ -503,9 +627,9 @@ rules() { grep -A100 -x -- --allowedTools "$STUB_ARGS" | tail -n +2; }
 rules_are() { printf '%s\n' "$@" >"$WORK/rules.want"; rules | diff "$WORK/rules.want" - && echo same; }
 TP="$(cd "$HERE/.." && pwd)/todo.py" GA="$(cd "$HERE/../.." && pwd)/workspace-context.sh"
 SCRD="$TODO_DIR/run/daily" SCRE="$TODO_DIR/run/eod"
-says "daily may read the daily notes and the backlog, draft in scratch, edit the backlog, write the list and note, file moves, gather and pull, and nothing else" yes '^same$'  rules_are \
-  "Read(/$VAULT/Daily Notes/**)" "Read(/$BACKLOG_FILE)" "Read(/$SCRD/**)" "Edit(/$SCRD/**)" "Edit(/$BACKLOG_FILE)" \
-  "Bash($TP write *)" "Bash($TP note-put *)" "Bash($TP apply *)" \
+says "daily may read the daily notes and the backlog, draft in scratch, write the list and note, file moves, promote, gather and pull, and never edit the backlog" yes '^same$'  rules_are \
+  "Read(/$VAULT/Daily Notes/**)" "Read(/$BACKLOG_FILE)" "Read(/$SCRD/**)" "Edit(/$SCRD/**)" \
+  "Bash($TP write *)" "Bash($TP note-put *)" "Bash($TP apply *)" "Bash($TP promote *)" \
   "Bash($GA --since \"3 days ago\" --jira-days 3 --recent-days 3)" "Bash($WORK/bin/vault-sync.sh pull)"
 run daily >/dev/null; runenv STUB_DO="$WIPE" "$RUN" eod >/dev/null
 says "eod may read the daily notes, draft in scratch, read and tick the list, write the note, propose, wipe without --force, gather and pull, and nothing else" yes '^same$'  rules_are \
@@ -519,8 +643,8 @@ says "EOD_UNATTENDED_PUSH=1 lets eod push too" yes '^same$'  rules_are \
   "Bash($GA --since \"today\" --jira-days 1 --recent-days 1)" "Bash($WORK/bin/vault-sync.sh pull)" "Bash($WORK/bin/vault-sync.sh push)"
 runenv EOD_UNATTENDED_PUSH=1 "$RUN" daily >/dev/null
 says "  ... but never daily"                  yes '^same$'  rules_are \
-  "Read(/$VAULT/Daily Notes/**)" "Read(/$BACKLOG_FILE)" "Read(/$SCRD/**)" "Edit(/$SCRD/**)" "Edit(/$BACKLOG_FILE)" \
-  "Bash($TP write *)" "Bash($TP note-put *)" "Bash($TP apply *)" \
+  "Read(/$VAULT/Daily Notes/**)" "Read(/$BACKLOG_FILE)" "Read(/$SCRD/**)" "Edit(/$SCRD/**)" \
+  "Bash($TP write *)" "Bash($TP note-put *)" "Bash($TP apply *)" "Bash($TP promote *)" \
   "Bash($GA --since \"3 days ago\" --jira-days 3 --recent-days 3)" "Bash($WORK/bin/vault-sync.sh pull)"
 
 run daily >/dev/null
@@ -539,7 +663,8 @@ says "  ... the vault pull and push"          yes "^- vault sync: $WORK/bin/vaul
 says "  ... the Jira address the linking rule names" yes '^- Jira base URL: https://jira\.example\.com, for \$JIRA_BASE_URL in the linking rule$'  cat "$STUB_ARGS"
 says "  ... and the result-line contract"     yes '^UNATTENDED: ok <one-line summary>$'  cat "$STUB_ARGS"
 says "the gatherer refuses a repo outside SOURCE_DIR, before any query" yes '^exit=1 workspace-context: --repos takes names of repos in SOURCE_DIR, got "\.\./x"$'  runenv PATH=/usr/bin:/bin bash "$GA" --repos "Repo1 ../x"
-says "  ... or a path inside it"              yes '^exit=1 workspace-context: --repos takes names of repos in SOURCE_DIR, got "a/b"$'  runenv PATH=/usr/bin:/bin REPOS="a/b" bash "$GA"
+says "  ... or a path inside it"              yes '^exit=1 workspace-context: --repos takes names of repos in SOURCE_DIR, got "a/b"$'  runenv PATH=/usr/bin:/bin bash "$GA" --repos "a/b"
+says "REPOS from your own environment may still name a nested repo" yes '^exit=0 \{'  runenv PATH=/usr/bin:/bin SOURCE_DIR="$WORK/src" VAULT="$WORK/nope" REPOS="org/repo" bash "$GA"
 runenv TODO_TODAY=2026-12-08 "$RUN" daily >/dev/null
 says "a Tuesday gathers two days"             yes 'gather: .* --since "2 days ago" --jira-days 2 --recent-days 2$'  cat "$STUB_ARGS"
 run daily >/dev/null; runenv STUB_DO="$WIPE" "$RUN" eod >/dev/null
@@ -607,6 +732,14 @@ says "  ... and the list stays"               yes '^<!-- todo v1 date:2026-12-07
 says "TODO_NOT_BEFORE that isn't HH:MM fails, rather than skip every run" yes '^exit=1 eod: TODO_NOT_BEFORE must be HH:MM, got 5:30pm$'  runenv TODO_NOT_BEFORE=5:30pm "$RUN" eod
 says "  ... and so does an hour past 23, which schedule.py refuses too" yes '^exit=1 eod: TODO_NOT_BEFORE must be HH:MM, got 24:00$'  runenv TODO_NOT_BEFORE=24:00 "$RUN" eod
 says "  ... up to 29:59"                      yes '^exit=1 eod: TODO_NOT_BEFORE must be HH:MM, got 29:59$'  runenv TODO_NOT_BEFORE=29:59 "$RUN" eod
+printf '# days off\n2026-12-24\n 2026-12-07  # a Monday off\n' >"$WORK/holidays.txt"
+says "a daily on a day in holidays.txt does nothing" yes '^exit=0 daily: skipped, 2026-12-07 is in .*/holidays\.txt$'  runenv TODO_HOLIDAYS="$WORK/holidays.txt" "$RUN" daily
+says "  ... and nor does an eod"               yes '^exit=0 eod: skipped, 2026-12-07 is in .*/holidays\.txt$'  runenv TODO_HOLIDAYS="$WORK/holidays.txt" STUB_DO="$WIPE" "$RUN" eod
+says "  ... claude is not called, and the list stays" yes '^absent <!-- todo v1 date:2026-12-07 -->$'  sh -c '[ -e "$0" ] && printf "present " || printf "absent "; head -1 "$1"' "$STUB_ARGS" "$TODO_DIR/today.md"
+mkdir -p "$TODO_DIR"; cp "$WORK/holidays.txt" "$TODO_DIR/holidays.txt"
+says "  ... and holidays.txt in TODO_DIR is the default" yes '^exit=0 daily: skipped, 2026-12-07 is in .*/todo/holidays\.txt$'  run daily
+rm -f "$TODO_DIR/holidays.txt"
+says "a day not in it runs"                    yes '^exit=0 daily: wrote the note'  runenv TODO_HOLIDAYS="$WORK/holidays.txt" TODO_TODAY=2026-12-08 "$RUN" daily
 
 echo "run-unattended: one run at a time, as when launchd starts a missed daily and eod together"
 fresh; rm -f "$WORK/inside"
@@ -628,10 +761,15 @@ says "  ... the template's placeholder"       yes "^exit=1 schedule: set VAULT t
 says "  ... and a vault that isn't there"     yes '^exit=1 schedule: no vault at .*/nope$'  runenv VAULT="$WORK/nope" python3 "$SCHED" render daily
 JOB="$WORK/job.plist"
 # render MODE [VAR=value...]: fill MODE's template into $JOB; field KEY.PATH: one value of $JOB
-render() { local mode="$1"; shift; env "$@" python3 "$SCHED" render "$mode" >"$JOB"; }
+render() { local mode="$1"; shift; env "$@" python3 "$SCHED" render "$mode" >"$JOB" 2>"$JOB.err"; }
 field() { plutil -extract "$1" raw -o - "$JOB"; }
 render daily
 says "render prints a plist launchd can read" yes 'OK$'  plutil -lint "$JOB"
+says "  ... and says how to save it readable only by you" yes '^schedule: the plist names your vault and Jira site, so save it readable only by you: \(umask 077 && /.*/launchd/schedule\.py render daily >~/Library/LaunchAgents/local\.todo\.daily\.plist\) && chmod 600 ~/Library/LaunchAgents/local\.todo\.daily\.plist$'  cat "$JOB.err"
+# The command it prints, aimed at a folder in $WORK, over a plist saved earlier as 0644.
+mkdir -p "$WORK/agents"; touch "$WORK/agents/local.todo.daily.plist"; chmod 644 "$WORK/agents/local.todo.daily.plist"
+saved="$(sed -e 's/^[^:]*: [^:]*: //' -e "s|~/Library/LaunchAgents|$WORK/agents|g" "$JOB.err")"
+says "  ... a command that does"               yes '^600 OK$'  sh -c "$saved"' && printf "%s " "$(stat -f %Lp "$0")" && plutil -lint "$0" | sed "s/.*: //"' "$WORK/agents/local.todo.daily.plist"
 says "  ... that runs this checkout's runner"  yes "^$(cd "$HERE/.." && pwd)/run-unattended\.sh\$"  field ProgramArguments.1
 says "  ... on your vault"                     yes "^$WORK/vault/Work\$"  field EnvironmentVariables.VAULT
 render daily CLAUDE_BIN=claude PATH="$WORK/bin:$PATH"
@@ -724,6 +862,16 @@ says "  ... plus the plist's"                 yes "^VAULT=$VAULT\$"  cat "$AUTH/
 render daily CLAUDE_BIN="$AUTH/claude" TODO_COMMANDS_DIR="$WORK/readycmd"
 says "check takes a plist's path too, to check the job as installed" yes '^exit=0 (.* )?ok +sign-in: claude\.ai login, ends '  oneline runenv -u VAULT -u CLAUDE_BIN python3 "$SCHED" check "$JOB"
 says "  ... and fails in one line on a plist that isn't there" yes '^exit=1 schedule: No such file or directory: .*/nope\.plist$'  runenv python3 "$SCHED" check "$WORK/nope.plist"
+plist() { printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0">%s</plist>\n' "$2" >"$WORK/$1.plist"; }
+plist bare '<dict><key>Label</key><string>local.todo.daily</string></dict>'
+says "  ... and fails a plist with no ProgramArguments on its runner" yes '^exit=1 (.* )?fail +runner: the plist.s ProgramArguments name no runner( |$)'  oneline runenv python3 "$SCHED" check "$WORK/bare.plist"
+says "  ... and its command"                  yes ' fail +command: the plist.s ProgramArguments name no mode( |$)'  oneline runenv python3 "$SCHED" check "$WORK/bare.plist"
+plist short '<dict><key>ProgramArguments</key><array><string>/bin/bash</string></array><key>EnvironmentVariables</key><array/></dict>'
+says "  ... or too few of them, and EnvironmentVariables that isn't a dict" yes '^exit=1 (.* )?fail +runner: the plist.s ProgramArguments name no runner .*fail +vault: '  oneline runenv python3 "$SCHED" check "$WORK/short.plist"
+plist list '<array><string>run-unattended.sh</string></array>'
+says "  ... and refuses a plist that isn't a job, in one line" yes '^exit=1 schedule: .*/list\.plist is not a launchd job$'  runenv python3 "$SCHED" check "$WORK/list.plist"
+echo "not a plist" >"$WORK/junk.plist"
+says "  ... or isn't a plist"                 yes '^exit=1 schedule: .*/junk\.plist is not a plist$'  runenv python3 "$SCHED" check "$WORK/junk.plist"
 rm -f "$AUTH/args"
 TEMPLATE="$HERE/../launchd/local.todo.daily.plist"
 says "  ... and fails the template as it stands, on its vault" yes "^exit=1 (.* )?fail +vault: set VAULT to your vault's path( |\$)"  oneline runenv python3 "$SCHED" check "$TEMPLATE"
@@ -778,6 +926,7 @@ hit() {
 }
 says "GET / is the page"                     yes '^200 text/html; charset=utf-8$'  curl -s -o /dev/null -w '%{http_code} %{content_type}' "$URL/"
 says "  ... which no other site may frame"     yes "^Content-Security-Policy: .*frame-ancestors 'none'"  curl -s -D - -o /dev/null "$URL/"
+says "  ... from a server that names no Python version" yes '^Server: todo\r?$'  curl -s -D - -o /dev/null "$URL/"
 says "GET /api/show is todo.py's view"        yes '^200 0 of 5$'  hit '"\(.done) of \(.total)"' GET /api/show
 says "POST /api/tick ticks and answers with the new view" yes '^200 1 of 5$'  hit '"\(.done) of \(.total)"' POST /api/tick '{"id":"pr-12"}'
 says "  ... and the tick is in todo.py's sidecar" yes '^pr-12$'  sv sh -c 'python3 "$0" show | jq -r ".sections[].items[] | select(.done) | .id" | sort -u' "$TODO_PY"
