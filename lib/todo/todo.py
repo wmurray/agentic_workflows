@@ -337,7 +337,7 @@ def cmd_write(args):
         try:
             _, old = read_list()
         except Refused as e:
-            raise Refused(f"will not replace a list it cannot read, fix or move it first: {e}")
+            raise Refused(f"will not replace a list it cannot read, fix or move {list_path()} first: {e}")
         sections = parse_draft(text, known_ids(old), check=True)
         if not any(sections.values()):
             raise Refused("the draft has no items")
@@ -350,9 +350,11 @@ def cmd_write(args):
         state["ticks"] = {i: t for i, t in state["ticks"].items()
                           if i in firsts and tick_of(state, firsts[i])}
         atomic_write(list_path(), render(today(), sections))
-        record = state.get("promoted")
-        # A list written after midnight plans what the promote just before midnight pulled.
-        if isinstance(record, dict) and record.get("date", "") <= today().isoformat():
+        record, run = state.get("promoted"), os.environ.get("TODO_RUN_ID")
+        # A list plans what its own run's promote pulled, even one just before midnight.
+        # Without a run, it plans what a promote pulled that day.
+        if (isinstance(record, dict) and record.get("run") == run
+                and (run or record.get("date") == today().isoformat())):
             record["written"] = True
     print(list_path())
     return 0
@@ -702,6 +704,7 @@ def cmd_choose(args):
         date, by = resolve(item_id, move, today(), next_date)
         proposal["choice"] = {"move": move, "date": date, "by": by, "reason": reason}
         proposal.pop("line", None)
+        proposal.pop("skipped", None)
     return 0
 
 
@@ -756,17 +759,57 @@ def archive_folder(day, new=True):
     return folder if new else last
 
 
+REPORT_LISTS = ("unread_ticks", "run_ticks", "unticked")
+
+
+def kept_path():
+    return os.path.join(todo_dir(), "run", "daily-last-list.json")
+
+
+def read_kept():
+    """The report an earlier daily run kept, or None when there is none or it is not one."""
+    try:
+        with open(kept_path(), encoding="utf-8") as f:
+            kept = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if isinstance(kept, dict) and all(isinstance(kept.get(key), list) for key in REPORT_LISTS):
+        return kept
+    return None
+
+
+def keep_report(report):
+    """The report an unattended daily run gets, which stays in run/ until one succeeds. With
+    nothing new to archive, as on a retry, it is the kept one. After a day with no list, it
+    is the kept one with that day's added. After a day with a list, it is that day's alone,
+    since the list planned the kept one's items again."""
+    kept = read_kept()
+    if report["date"] is None:
+        return kept or report
+    if kept and not report["list"]:
+        report.update({key: list(dict.fromkeys(kept[key] + report[key])) for key in REPORT_LISTS})
+    atomic_write(kept_path(), json.dumps(report) + "\n")
+    return report
+
+
 def cmd_archive(args):
-    """Move an earlier day's list and sidecar to archive/<day>/ before /daily writes today's.
+    """archive [--keep]: move an earlier day's list and sidecar to archive/<day>/ before
+    /daily writes today's.
 
     The sidecar starts on today with no ticks and keeps its proposals, so the next apply
-    still files them. Prints the items you ticked on that list, which /eod never read if it
-    did not finish, apart from them the items only an unattended run ticked, which are not
-    done until you say so, and the items outside the Radar that nobody ticked or gave a move.
+    still files them. Prints whether that day had a list, the items you ticked on it, which
+    /eod never read if it did not finish, apart from them the items only an unattended run
+    ticked, which are not done until you say so, and the items outside the Radar that
+    nobody ticked or gave a move. With --keep, prints keep_report's report instead.
     """
-    report = {"date": None, "folder": None, "unread_ticks": [], "run_ticks": [], "unticked": []}
+    if args not in ([], ["--keep"]):
+        raise Refused("usage: archive [--keep]")
+    report = {"date": None, "folder": None, "list": False, "unread_ticks": [], "run_ticks": [], "unticked": []}
     with locked_state() as state:
-        list_date, sections = read_list()
+        try:
+            list_date, sections = read_list()
+        except Refused as e:
+            raise Refused(f"will not archive a list it cannot read, fix or move {list_path()} first: {e}")
         day = list_date or datetime.date.fromisoformat(state["date"])
         if day < today():
             # With no list, /eod's wipe archived it with the state of that moment: keep that.
@@ -781,12 +824,15 @@ def cmd_archive(args):
             ticks = [(bare(item), tick_of(state, item)) for item in first_items(sections).values()]
             proposed = {p["id"] for p in state["proposals"] if p.get("proposed_on") == day.isoformat()}
             report = {"date": day.isoformat(), "folder": folder,
+                      "list": os.path.exists(os.path.join(folder, "today.md")),
                       "unread_ticks": [text for text, tick in ticks if by_hand(tick)],
                       "run_ticks": [text for text, tick in ticks if tick and not by_hand(tick)],
                       "unticked": [bare(item) for item_id, item in first_items(sections, skip=("Radar",)).items()
                                    if item_id not in proposed and not tick_of(state, item)]}
             state["date"] = today().isoformat()
             state["ticks"] = {}
+        if args:
+            report = keep_report(report)
     oldest = (today() - datetime.timedelta(days=13)).isoformat()
     with contextlib.suppress(FileNotFoundError):
         for name in os.listdir(archive_dir()):
@@ -817,7 +863,8 @@ def backlog_line(proposal):
 
 def file_under(lines, word, entry):
     """Insert entry after the last non-blank line of the first `## ` section naming word,
-    adding that section at the end when the backlog has none. A CRLF backlog stays CRLF."""
+    adding that section at the end when the backlog has none, and return where it went. A
+    CRLF backlog stays CRLF."""
     end = "\r" if lines and lines[0].endswith("\r") else ""
     span = section_span(lines, word)
     if span is None:
@@ -826,6 +873,7 @@ def file_under(lines, word, entry):
         span = range(tail + 2, tail + 2)
     last = max(n for n in range(span.start - 1, span.stop) if lines[n].strip())
     lines.insert(last + 1, entry + end)
+    return last + 1
 
 
 def backlog_arg(args, command):
@@ -858,17 +906,19 @@ def cmd_apply(args):
         save_state(state)
         lines = read_text(path).split("\n")
         there = {line.rstrip("\r") for line in lines}
-        opened = any(HTML_BLOCK_RE.search(line) for line in lines)
         due = [p for p in chosen if "line" in p and p["line"] not in there]
         for proposal in due:
-            reason = active_reason(proposal["line"], clean(proposal["line"]) and not opened)
+            placed = list(lines)
+            n = file_under(placed, MOVE_SECTION[proposal["choice"]["move"]], proposal["line"])
+            reason = active_reason(proposal["line"], clean(proposal["line"]) and n - 1 not in html_open(placed))
             if reason:
-                # Back to unclicked, so it shows again and a click on drop clears it.
-                print(f'skipped "{proposal["id"]}": its line has text Obsidian {reason[0]}: {proposal["line"]}')
+                # Back to unclicked, so it shows again, with why, and a click on drop clears it.
+                proposal["skipped"] = f"its line has text Obsidian {reason[0]}"
+                print(f'skipped "{proposal["id"]}": {proposal["skipped"]}: {proposal["line"]}')
                 proposal["choice"] = None
                 del proposal["line"]
             else:
-                file_under(lines, MOVE_SECTION[proposal["choice"]["move"]], proposal["line"])
+                lines = placed
         if any(p["choice"] for p in due):
             atomic_write(path, "\n".join(lines), umask_mode())
         filed = sum(1 for p in chosen if p["choice"])
@@ -908,15 +958,21 @@ def recurring_due(every, last, day):
 
 def promoted(lines, day):
     """The backlog with due Scheduled lines removed and due Recurring lines' (last:) set
-    to day, and what that pulled. Every other byte stays, indented lines under a pulled
-    line included."""
-    out = {"scheduled": [], "recurring": []}
+    to day, and what that pulled. Every other byte stays. A due line with indented lines
+    under it stays too, since removing it would leave them under the line above: it is
+    printed as held."""
+    out = {"scheduled": [], "recurring": [], "held": []}
     drop, bump = set(), {}
     for n in section_span(lines, "Scheduled") or ():
         m = SCHEDULED_RE.fullmatch(lines[n].rstrip())
         if m and is_date(m.group(1)) and m.group(1) <= day.isoformat():
-            drop.add(n)
-            out["scheduled"].append({"date": m.group(1), "text": m.group(2)})
+            item = {"date": m.group(1), "text": m.group(2)}
+            nxt = lines[n + 1] if n + 1 < len(lines) else ""
+            if nxt[:1] in (" ", "\t") and nxt.strip():
+                out["held"].append(item)
+            else:
+                drop.add(n)
+                out["scheduled"].append(item)
     for n in section_span(lines, "Recurring") or ():
         m = RECURRING_RE.fullmatch(lines[n].rstrip())
         if m and recurring_due(m.group(1).lower(), m.group(3), day):
@@ -931,8 +987,8 @@ def cmd_promote(args):
     Recurring ones, done here so the run never edits the backlog itself.
 
     Prints what it pulled as JSON. What it pulled is kept in the sidecar before the backlog
-    is written, until a list is written that day, so a retry after a failed run prints it
-    again, on the same day or a later one.
+    is written, until the same run (TODO_RUN_ID) writes a list, so a retry after a failed
+    run prints it again, on the same day or a later one.
     """
     path = backlog_arg(args, "promote")
     day = today()
@@ -943,7 +999,7 @@ def cmd_promote(args):
         if not (isinstance(record, dict)
                 and (record.get("date") == day.isoformat() or record.get("written", True) is False)):
             record = {"scheduled": [], "recurring": [], "written": False}
-        record["date"] = day.isoformat()
+        record["date"], record["run"] = day.isoformat(), os.environ.get("TODO_RUN_ID")
         for kind in ("scheduled", "recurring"):
             added = [p for p in pulled[kind] if p not in record[kind]]
             record[kind] += added
@@ -953,7 +1009,8 @@ def cmd_promote(args):
         save_state(state)
         if new != lines:
             atomic_write(path, "\n".join(new), umask_mode())
-    print(json.dumps({"scheduled": record["scheduled"], "recurring": record["recurring"]}))
+    print(json.dumps({"scheduled": record["scheduled"], "recurring": record["recurring"],
+                      "held": pulled["held"]}))
     return 0
 
 
@@ -989,8 +1046,10 @@ COMMENT_RE = re.compile(r"<!--|-->|%%")
 HTML_RE = re.compile(r"<(?:[a-z!?]|/[a-z])", re.IGNORECASE)
 AUTOLINK_RE = re.compile(r"<https?://[^\s<>]*>", re.IGNORECASE)
 ENTITY_RE = re.compile(r"&(?:#|([a-z][a-z0-9]*;))", re.IGNORECASE)
-# HTML blocks that a blank line does not end.
-HTML_BLOCK_RE = re.compile(r"<(?:pre|script|style|textarea)\b|<[!?]", re.IGNORECASE)
+# HTML blocks that a blank line does not end, as how each starts and how it ends.
+HTML_BLOCKS = [(re.compile(start, re.IGNORECASE), re.compile(end, re.IGNORECASE)) for start, end in (
+    (r"<(?:pre|script|style|textarea)\b", r"</(?:pre|script|style|textarea)>"),
+    (r"<!--", r"-->"), (r"<\?", r"\?>"), (r"<!\[CDATA\[", r"\]\]>"), (r"<![a-z]", r">"))]
 LABEL = r"(?:\\.|[^\\\[\]])+"
 DESTINATION = r"""(?:<[^>]*>|\S+)(?:\s+(?:"[^"]*"?|'[^']*'?|\([^)]*\)?))?"""
 # A definition's label, and its title, may go on over more than one line.
@@ -999,7 +1058,12 @@ DEFINITION_RE = re.compile(
 # Simple links hold no backtick, so they cannot change how spans pair.
 SIMPLE_LINK_RE = re.compile(r"\[\[[^\[\]`]*\]\]|\[[^\[\]`]*\](?:\([^\s()`]*\)|(?!\())")
 UNSURE_RE = re.compile(r"[\[\]$|\\]|%%|<(?:[a-z!?]|/[a-z])", re.IGNORECASE)
-QUERY_START_RE = re.compile(r"[ \t>]*=")
+# Dataview runs any code element whose text, trimmed as JavaScript trims, starts with "=":
+# a span however the backticks pair, a span that goes on from the line before, and a
+# fenced or indented code block. So a line may not put "=" after a backtick, or start
+# with it, whatever whitespace comes between. "==" starts a highlight or a setext heading.
+QUERY_RE = re.compile(r"`[\s\ufeff]*=(?!=)|^[\s\ufeff>*+\-\d.)]*=(?!=)")
+QUERY_FIX = "put a word between a backtick and =, and start no line with ="
 QUOTE_RE = re.compile(r"(?:[ \t]*>[ \t]?)*")
 OPENER_RE = re.compile(r"((?:[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+)*[ \t]*)(`{3,}|~{3,})[ \t]*([^`\s]*)")
 CLOSER_RE = re.compile(r"([ \t]*)(`{3,}|~{3,})[ \t]*")
@@ -1067,45 +1131,46 @@ def clean(line):
     return outside is not None and not UNSURE_RE.search(SIMPLE_LINK_RE.sub("", AUTOLINK_RE.sub(" ", outside)))
 
 
+def html_open(lines):
+    """The line numbers that leave an HTML block open: one a blank line does not end,
+    started on that line or before and not yet ended. Each kind ends only by its own end."""
+    out = set()
+    for start, end in HTML_BLOCKS:
+        opened = False
+        for n, line in enumerate(lines):
+            pos = 0
+            while m := (end if opened else start).search(line, pos):
+                opened, pos = not opened, m.end()
+            if opened:
+                out.add(n)
+    return out
+
+
 def inert_lines(lines):
     """The line numbers whose code spans hold only text: every line of the paragraph up to
-    and including it is clean, and no line before it opens an HTML block that a blank
-    line does not end."""
-    out, run, opened = set(), True, False
+    and including it is clean, and no HTML block that a blank line does not end is open
+    where it starts."""
+    out, run, opened = set(), True, html_open(lines)
     for n, line in enumerate(lines):
         if not line.strip():
             run = True
         else:
             run = run and clean(line)
-            if run and not opened:
+            if run and n - 1 not in opened:
                 out.add(n)
-        opened = opened or bool(HTML_BLOCK_RE.search(line))
     return out
 
 
-def opens_span(line):
-    """Whether the line ends in a backtick run it leaves open, so a span may start with
-    the next line."""
-    return any(not closed and not contents.strip() for _, _, contents, closed in code_spans(line))
-
-
-def inline_query(line, before="", after=""):
-    """Whether the line may start an inline Dataview query: code that starts with "=", in
-    a span on the line, in one the line before leaves open, or in one the line leaves
-    open for the line after."""
-    if (QUERY_START_RE.match(line) and opens_span(before)) or (opens_span(line) and QUERY_START_RE.match(after)):
-        return True
-    return any(contents.lstrip().startswith("=") for _, _, contents, _ in code_spans(line))
-
-
-def active_reason(line, inert=False, before="", after=""):
+def active_reason(line, inert=False):
     """What Obsidian would make of the line beyond text, as (what it would do, what to
     rewrite or None), or None. With inert, its code spans hold only text, though an
     inline query in one still runs."""
     if COMMENT_RE.search(line):
         return "would read as a comment", "leave out <!--, --> and %%"
-    if RUN_RE.search(line) or inline_query(line, before, after):
+    if RUN_RE.search(line):
         return "would run or load", None
+    if QUERY_RE.search(line):
+        return "would run or load", QUERY_FIX
     text = AUTOLINK_RE.sub(" ", outside_spans(line) if inert else line)
     if HTML_RE.search(text):
         return "would read as HTML", "write it without the angle brackets"
@@ -1171,10 +1236,9 @@ def active_line(old, new):
     new_running, allowed = running_lines(new_lines, allow=True)
     inert = inert_lines(new_lines)
     added = collections.Counter(map(note_key, new_lines)) - collections.Counter(map(note_key, old_lines))
-    around = [""] + new_lines + [""]
     for n, line in enumerate(new_lines):
         if n not in allowed and added[note_key(line)]:
-            reason = active_reason(line, n in inert, around[n], around[n + 2])
+            reason = active_reason(line, n in inert)
             if reason:
                 return f"the new note adds a line {described(reason)}: {line.rstrip()}"
     grew = new_running - old_running

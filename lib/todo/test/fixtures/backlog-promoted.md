@@ -10,6 +10,7 @@
 - [x] [2026-12-02] Send the survey
 - [ ] [2026-13-40] A date that is no date stays
   - [ ] [2026-12-01] An indented line stays
+- [ ] [2026-12-06] Draft the incident review
   - Ask the on-call lead for the timeline
 	Notes from the retro, tab-indented
   - [ ] [2026-12-01] Send the review to the team lead (due: 2026-12-01)

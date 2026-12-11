@@ -34,6 +34,8 @@ public struct TodoView: Decodable, Equatable, Sendable {
         public var move: String
         public var label: String
         public var choice: Choice?
+        /// Why `apply` could not file the last click, until the next one.
+        public var skipped: String?
     }
 
     public struct Choice: Decodable, Equatable, Sendable {

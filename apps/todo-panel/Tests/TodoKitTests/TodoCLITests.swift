@@ -50,6 +50,18 @@ final class TodoCLITests: XCTestCase {
         XCTAssertEqual(chosen, ["Warm (next Wed 12-16)", "Ice: blocked on the vendor", "Tomorrow (Tue 12-08)", nil])
     }
 
+    func testAMoveApplyCouldNotFileSaysWhy() async throws {
+        try fixture.writeDay()
+        let state = fixture.folder.appendingPathComponent("today.state.json")
+        try #"""
+            {"date": "2026-12-07", "ticks": {}, "proposals": [{"id": "x", "text": "Check `<b>` here",
+             "move": "tomorrow", "date": "2026-12-08", "by": null, "reason": null, "proposed_on": "2026-12-07",
+             "choice": null, "skipped": "its line has text Obsidian would read as HTML"}]}
+            """#.write(to: state, atomically: true, encoding: .utf8)
+        let skipped = try await cli.show().proposals.map(\.skipped)
+        XCTAssertEqual(skipped, ["its line has text Obsidian would read as HTML"])
+    }
+
     func testAHungTodoPyIsStoppedAfterTheTimeout() async throws {
         let slow = fixture.folder.appendingPathComponent("slow.py")
         try "import time; time.sleep(30)\n".write(to: slow, atomically: true, encoding: .utf8)

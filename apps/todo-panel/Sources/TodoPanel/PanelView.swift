@@ -243,6 +243,7 @@ private struct MoveCard: View {
 
     private var why: Text {
         let proposed = Text("Proposed: \(proposal.label)")
+        if let skipped = proposal.skipped { return Text("\(proposed) · Not filed: \(skipped)") }
         guard let chosen = proposal.choice else { return proposed }
         return Text("\(proposed) · Chosen: \(Text(chosen.label).bold())")
     }
