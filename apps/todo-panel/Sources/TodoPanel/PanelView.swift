@@ -157,7 +157,7 @@ private struct ItemRow: View {
             HStack(spacing: 4) {
                 if item.byRun { Chip(text: "run ticked: confirm", strong: true) }
                 if let estimate { Chip(text: "~\(estimate)") }
-                if let when = item.when { Chip(text: when, strong: when == "due today" && !item.done) }
+                if let when = item.when { Chip(text: when, strong: when == "due today" && !item.confirmed) }
                 if let kicked { Chip(text: "kicked \(kicked)x") }
             }
         }

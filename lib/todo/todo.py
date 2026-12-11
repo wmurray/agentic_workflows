@@ -17,6 +17,7 @@ import contextlib
 import datetime
 import fcntl
 import hashlib
+import html.entities
 import json
 import os
 import re
@@ -173,7 +174,7 @@ def parse_item(line):
     return item
 
 
-LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+LINK_RE = re.compile(r"\[([^\]]*)\]\(([^)]*)\)")
 ESTIMATE_RE = re.compile(r"\s*\(~\d+(?:\.\d+)?[mh]\)\s*$")
 VAGUE_RE = re.compile(r"\b(a bit|some time|a while)\b", re.IGNORECASE)
 
@@ -191,12 +192,18 @@ def words(text):
     return re.findall(r"[a-z0-9]+", text.lower())
 
 
-def norm(text):
+def loose(text):
     """The item's text as a key: lowercased, spaces collapsed, links as their labels, without
     bold or code marks, the time estimate or a due or by date. Other punctuation and letters
     outside a-z count, so "Fix C++" and "Fix C#" are different items."""
     text = re.sub(r"[*`]", "", LINK_RE.sub(r"\1", text))
     return " ".join(ESTIMATE_RE.sub("", TAG_RE.sub("", text)).lower().split())
+
+
+def norm(text):
+    """loose() with each link's address after its label, so links to PR #12 in two repos
+    are two items."""
+    return loose(LINK_RE.sub(lambda m: f"{m.group(1)} <{m.group(2)}>", text))
 
 
 def digest(text, size):
@@ -207,10 +214,15 @@ def slug(text, count=5):
     return "-".join(words(text)[:count]) or "item-" + digest(norm(text), 6)
 
 
-def parse_draft(text, known=None):
-    """Parse a draft into sections. `known` maps an item's norm() to the id it already has."""
+def parse_draft(text, known=None, check=False):
+    """Parse a draft into sections. `known` maps an item's key to the id it already has.
+    With check, refuse text Obsidian would act on, here or once apply strips its tags.
+
+    An item's key is its norm(). A copy with no link takes the key of the one linked item
+    with its words, so a linked item and its plain copy share an id and a tick."""
     known = known or {}
     sections = {name: [] for name in SECTIONS}
+    parsed = []
     current = None
     for line in text.splitlines():
         if line.startswith("## "):
@@ -227,9 +239,10 @@ def parse_draft(text, known=None):
             raise Refused(f'not a list item under "{current}": {line.strip()}')
         if CONTROL_RE.search(item["text"]):
             raise Refused(f'an item under "{current}" has a control character')
-        # An item's text reaches the backlog through a proposal and apply.
-        if ACTIVE_RE.search(item["text"]):
-            raise Refused(f'an item under "{current}" has text Obsidian would run or load: {item["text"]}')
+        for text in (item["text"], TAG_RE.sub("", ESTIMATE_RE.sub("", item["text"]))) if check else ():
+            reason = line_reason(text)
+            if reason:
+                raise Refused(f'an item under "{current}" has text {described(reason)}: {item["text"]}')
         if not ESTIMATE_RE.search(item["text"]):
             raise Refused(f"no time estimate like (~15m): {item['text']}")
         vague = VAGUE_RE.search(item["text"])
@@ -238,10 +251,19 @@ def parse_draft(text, known=None):
         for kind, value in TAG_RE.findall(item["text"]):
             if not is_date(value):
                 raise Refused(f'bad {kind} date "{value}": {item["text"]}')
+        parsed.append((current, item))
+    linked = {}
+    for _, item in parsed:
+        if LINK_RE.search(item["text"]):
+            linked.setdefault(loose(item["text"]), set()).add(norm(item["text"]))
+    for name, item in parsed:
         key = norm(item["text"])
+        variants = () if LINK_RE.search(item["text"]) else linked.get(key, ())
+        if len(variants) == 1:
+            key = next(iter(variants))
         made = not item["id"] and key not in known
         item["id"] = item["id"] or known.get(key) or slug(item["text"])
-        sections[current].append(dict(item, key=key, made=made))
+        sections[name].append(dict(item, key=key, made=made))
     unique_ids(sections)
     for name, items in sections.items():
         ids = [item["id"] for item in items]
@@ -250,7 +272,7 @@ def parse_draft(text, known=None):
     # One tick marks every item with an id, so one id never covers two different items.
     texts = {}
     for item in (item for items in sections.values() for item in items):
-        texts.setdefault(item["id"], {}).setdefault(norm(item["text"]), item["text"])
+        texts.setdefault(item["id"], {}).setdefault(item["key"], item["text"])
     for item_id, seen in texts.items():
         if len(seen) > 1:
             first, second = list(seen.values())[:2]
@@ -275,7 +297,7 @@ def unique_ids(sections):
         if item["made"] and len(keys[item["id"]]) > 1 and item["key"] not in kept.get(item["id"], ()):
             item["id"] += "-" + digest(item["key"], 6)
     for item in items:
-        del item["key"], item["made"]
+        del item["made"]
 
 
 def render(date, sections):
@@ -289,13 +311,9 @@ def render(date, sections):
     return "\n".join(out)
 
 
-def known_ids():
+def known_ids(sections):
     """Text-to-id for the items on the current list, so a rewrite keeps their ids."""
-    try:
-        _, sections = read_list()
-    except Refused:
-        return {}
-    return {norm(i["text"]): i["id"] for items in sections.values() for i in items}
+    return {i["key"]: i["id"] for items in sections.values() for i in items}
 
 
 def read_input(args, usage):
@@ -314,10 +332,15 @@ def read_input(args, usage):
 
 
 def cmd_write(args):
-    sections = parse_draft(read_input(args, "write [DRAFT]"), known_ids())
-    if not any(sections.values()):
-        raise Refused("the draft has no items")
+    text = read_input(args, "write [DRAFT]")
     with locked_state() as state:
+        try:
+            _, old = read_list()
+        except Refused as e:
+            raise Refused(f"will not replace a list it cannot read, fix or move it first: {e}")
+        sections = parse_draft(text, known_ids(old), check=True)
+        if not any(sections.values()):
+            raise Refused("the draft has no items")
         if state["date"] != today().isoformat():
             # A new day that `archive` did not start, as with a list written by hand: the old
             # ticks go. Proposals nobody clicked stay, so they show again until chosen.
@@ -328,7 +351,8 @@ def cmd_write(args):
                           if i in firsts and tick_of(state, firsts[i])}
         atomic_write(list_path(), render(today(), sections))
         record = state.get("promoted")
-        if isinstance(record, dict) and record.get("date") == today().isoformat():
+        # A list written after midnight plans what the promote just before midnight pulled.
+        if isinstance(record, dict) and record.get("date", "") <= today().isoformat():
             record["written"] = True
     print(list_path())
     return 0
@@ -375,16 +399,14 @@ def first_items(sections, skip=()):
 
 
 def text_hash(item):
-    return digest(norm(item["text"]), 12)
+    return digest(item["key"], 12)
 
 
 def tick_of(state, item):
     """The item's tick, when it was made while the item had the text it has now. A pinned id
-    on a new item does not inherit the old item's tick."""
+    on a new item does not inherit the old item's tick, and a tick with no hash of its text
+    marks nothing."""
     tick = state["ticks"].get(item["id"])
-    if isinstance(tick, str):
-        # A tick saved before ticks carried a hash and a source: only a click made those.
-        return {"at": tick, "hash": text_hash(item), "source": "hand"}
     if isinstance(tick, dict) and tick.get("hash") == text_hash(item):
         return tick
     return None
@@ -602,8 +624,10 @@ def check_fields(item_id, move, next_date, reason):
     for field, value in (("next date", next_date), ("reason", reason)):
         if value is not None and CONTROL_RE.search(value):
             raise Refused(f'"{item_id}" has a line break or other control character in its {field}')
-        if value is not None and ACTIVE_RE.search(value):
-            raise Refused(f'"{item_id}" has text Obsidian would run or load in its {field}')
+        active = value is not None and line_reason(value)
+        if active:
+            raise Refused(f'"{item_id}" has text Obsidian {active[0]} in its {field}'
+                          + (f", so {active[1]}" if active[1] else ""))
     if move not in MOVES:
         raise Refused(f'unknown move "{move}" for "{item_id}", use {", ".join(MOVES[:-1])} or drop')
     if move == "warm" and not is_date(next_date):
@@ -737,10 +761,10 @@ def cmd_archive(args):
 
     The sidecar starts on today with no ticks and keeps its proposals, so the next apply
     still files them. Prints the items you ticked on that list, which /eod never read if it
-    did not finish, and apart from them the items only an unattended run ticked, which are
-    not done until you say so.
+    did not finish, apart from them the items only an unattended run ticked, which are not
+    done until you say so, and the items outside the Radar that nobody ticked or gave a move.
     """
-    report = {"date": None, "folder": None, "unread_ticks": [], "run_ticks": []}
+    report = {"date": None, "folder": None, "unread_ticks": [], "run_ticks": [], "unticked": []}
     with locked_state() as state:
         list_date, sections = read_list()
         day = list_date or datetime.date.fromisoformat(state["date"])
@@ -753,11 +777,14 @@ def cmd_archive(args):
                 os.replace(list_path(), os.path.join(folder, "today.md"))
             if list_date is not None or not os.path.exists(kept):
                 atomic_write(kept, json.dumps(state, indent=2) + "\n")
-            ticks = [(TAG_RE.sub("", ESTIMATE_RE.sub("", item["text"])), tick_of(state, item))
-                     for item in first_items(sections).values()]
+            bare = lambda item: TAG_RE.sub("", ESTIMATE_RE.sub("", item["text"]))
+            ticks = [(bare(item), tick_of(state, item)) for item in first_items(sections).values()]
+            proposed = {p["id"] for p in state["proposals"] if p.get("proposed_on") == day.isoformat()}
             report = {"date": day.isoformat(), "folder": folder,
                       "unread_ticks": [text for text, tick in ticks if by_hand(tick)],
-                      "run_ticks": [text for text, tick in ticks if tick and not by_hand(tick)]}
+                      "run_ticks": [text for text, tick in ticks if tick and not by_hand(tick)],
+                      "unticked": [bare(item) for item_id, item in first_items(sections, skip=("Radar",)).items()
+                                   if item_id not in proposed and not tick_of(state, item)]}
             state["date"] = today().isoformat()
             state["ticks"] = {}
     oldest = (today() - datetime.timedelta(days=13)).isoformat()
@@ -829,18 +856,24 @@ def cmd_apply(args):
             if proposal["choice"]["move"] != "drop":
                 proposal.setdefault("line", backlog_line(proposal))
         save_state(state)
-        for proposal in chosen:
-            if ACTIVE_RE.search(proposal.get("line", "")):
-                raise Refused(f'"{proposal["id"]}" would file a line Obsidian would run or load: {proposal["line"]}')
         lines = read_text(path).split("\n")
         there = {line.rstrip("\r") for line in lines}
+        opened = any(HTML_BLOCK_RE.search(line) for line in lines)
         due = [p for p in chosen if "line" in p and p["line"] not in there]
         for proposal in due:
-            file_under(lines, MOVE_SECTION[proposal["choice"]["move"]], proposal["line"])
-        if due:
+            reason = active_reason(proposal["line"], clean(proposal["line"]) and not opened)
+            if reason:
+                # Back to unclicked, so it shows again and a click on drop clears it.
+                print(f'skipped "{proposal["id"]}": its line has text Obsidian {reason[0]}: {proposal["line"]}')
+                proposal["choice"] = None
+                del proposal["line"]
+            else:
+                file_under(lines, MOVE_SECTION[proposal["choice"]["move"]], proposal["line"])
+        if any(p["choice"] for p in due):
             atomic_write(path, "\n".join(lines), umask_mode())
+        filed = sum(1 for p in chosen if p["choice"])
         state["proposals"] = [p for p in state["proposals"] if not p["choice"]]
-        print(f"filed {len(chosen)} of {len(chosen) + len(state['proposals'])} proposed moves")
+        print(f"filed {filed} of {filed + len(state['proposals'])} proposed moves")
     return 0
 
 
@@ -875,25 +908,15 @@ def recurring_due(every, last, day):
 
 def promoted(lines, day):
     """The backlog with due Scheduled lines removed and due Recurring lines' (last:) set
-    to day, and what that pulled. A pulled line's indented lines leave with it, as its notes.
-    Every other byte stays."""
+    to day, and what that pulled. Every other byte stays, indented lines under a pulled
+    line included."""
     out = {"scheduled": [], "recurring": []}
     drop, bump = set(), {}
-    span = section_span(lines, "Scheduled") or range(0)
-    for n in span:
+    for n in section_span(lines, "Scheduled") or ():
         m = SCHEDULED_RE.fullmatch(lines[n].rstrip())
         if m and is_date(m.group(1)) and m.group(1) <= day.isoformat():
             drop.add(n)
-            pulled = {"date": m.group(1), "text": m.group(2)}
-            notes = []
-            for k in range(n + 1, span.stop):
-                if not lines[k].strip() or lines[k][0] not in " \t":
-                    break
-                drop.add(k)
-                notes.append(lines[k].strip())
-            if notes:
-                pulled["notes"] = notes
-            out["scheduled"].append(pulled)
+            out["scheduled"].append({"date": m.group(1), "text": m.group(2)})
     for n in section_span(lines, "Recurring") or ():
         m = RECURRING_RE.fullmatch(lines[n].rstrip())
         if m and recurring_due(m.group(1).lower(), m.group(3), day):
@@ -950,18 +973,42 @@ def lost_line(old, new):
     return None
 
 
-# What Obsidian runs or fetches when it shows a note: DataviewJS blocks and inline queries,
-# Templater tags, JavaScript fences, embeds and images in any form, raw HTML, link reference
-# definitions, and the entities that could spell any of them. A line may sit in a callout
-# or a list, so a fence or a definition may follow ">", list markers and indent.
+# What Obsidian runs, fetches or hides when it shows a note: Dataview blocks and inline
+# queries, DataviewJS, Bases, Templater tags, JavaScript fences, embeds and images in any
+# form, raw HTML, comments, link reference definitions, and the entities that could spell
+# any of them. A line may sit in a callout or a list, so a fence or a definition may
+# follow ">", list markers and indent. It is a denylist, kept to what the vault runs.
 CONTAINER = r"[\s>*+\-\d.)]*"
-ACTIVE_RE = re.compile(
-    r"dataviewjs|\$=|<%|%>|!\[|<\s*/?\s*[a-z]|&#|&[a-z]+;"
-    r"|^" + CONTAINER + r"(```|~~~)\s*(js|javascript)\b|^" + CONTAINER + r"\[[^\]]+\]:\s*\S", re.IGNORECASE)
+RUNNING_FENCES = {"base", "dataview", "dataviewjs", "js", "javascript"}
+RUN_RE = re.compile(
+    r"dataviewjs|\$=|<%|%>|!\["
+    r"|^" + CONTAINER + r"(`{3,}|~{3,})\s*(" + "|".join(sorted(RUNNING_FENCES)) + r")\b", re.IGNORECASE)
+COMMENT_RE = re.compile(r"<!--|-->|%%")
+# A "<" that starts a tag, a comment, a declaration or a processing instruction. A spaced
+# "<" does not, and an autolink loads nothing.
+HTML_RE = re.compile(r"<(?:[a-z!?]|/[a-z])", re.IGNORECASE)
+AUTOLINK_RE = re.compile(r"<https?://[^\s<>]*>", re.IGNORECASE)
+ENTITY_RE = re.compile(r"&(?:#|([a-z][a-z0-9]*;))", re.IGNORECASE)
+# HTML blocks that a blank line does not end.
+HTML_BLOCK_RE = re.compile(r"<(?:pre|script|style|textarea)\b|<[!?]", re.IGNORECASE)
+LABEL = r"(?:\\.|[^\\\[\]])+"
+DESTINATION = r"""(?:<[^>]*>|\S+)(?:\s+(?:"[^"]*"?|'[^']*'?|\([^)]*\)?))?"""
+# A definition's label, and its title, may go on over more than one line.
+DEFINITION_RE = re.compile(
+    r"(?:" + CONTAINER + r"\[" + LABEL + r"\]:\s*(?:" + DESTINATION + r")?|" + LABEL + r"\]:\s*" + DESTINATION + r")\s*")
+# Simple links hold no backtick, so they cannot change how spans pair.
+SIMPLE_LINK_RE = re.compile(r"\[\[[^\[\]`]*\]\]|\[[^\[\]`]*\](?:\([^\s()`]*\)|(?!\())")
+UNSURE_RE = re.compile(r"[\[\]$|\\]|%%|<(?:[a-z!?]|/[a-z])", re.IGNORECASE)
+QUERY_START_RE = re.compile(r"[ \t>]*=")
 QUOTE_RE = re.compile(r"(?:[ \t]*>[ \t]?)*")
 OPENER_RE = re.compile(r"((?:[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+)*[ \t]*)(`{3,}|~{3,})[ \t]*([^`\s]*)")
 CLOSER_RE = re.compile(r"([ \t]*)(`{3,}|~{3,})[ \t]*")
-RUNNING_FENCES = {"dataviewjs", "js", "javascript"}
+# The two Dataview blocks daily.md's template puts in every new note. A new note may carry
+# them exactly as the template has them, outside any other block.
+TEMPLATE_QUERIES = (
+    'LIST FROM "" WHERE file.cday = date(today) SORT file.ctime asc',
+    'LIST FROM "" WHERE file.mday = date(today) SORT file.mtime asc',
+)
 # Line breaks that Python's splitlines and Obsidian may read as one, besides LF.
 OTHER_BREAKS = "\r\f\v\x1c\x1d\x1e\x85\u2028\u2029"
 
@@ -982,14 +1029,122 @@ def closes(line, fence):
                 and m.group(2)[0] == fence[2][0] and len(m.group(2)) >= len(fence[2]))
 
 
-def running_lines(lines):
-    """The keys of the lines Obsidian would run, counted: those in a dataviewjs or
-    JavaScript fence, its fence lines included, and those inside a Templater tag. A fence
-    may sit in a callout or a list. Other fences do not hide one, so a block runs from any
-    line that opens it to the first line that surely closes it."""
-    out = collections.Counter()
+def code_spans(line):
+    """The code spans CommonMark finds on one line, as (start, end, contents, closed): a
+    run of n backticks closes at the next run of exactly n, and one with none stays open
+    to the end of the line, where a span may go on to the next."""
+    runs = [m.span() for m in re.finditer(r"`+", line)]
+    spans, i = [], 0
+    while i < len(runs):
+        start, end = runs[i]
+        close = next((k for k in range(i + 1, len(runs)) if runs[k][1] - runs[k][0] == end - start), None)
+        if close is None:
+            spans.append((start, len(line), line[end:], False))
+            i += 1
+        else:
+            spans.append((start, runs[close][1], line[end:runs[close][0]], True))
+            i = close + 1
+    return spans
+
+
+def outside_spans(line):
+    """The line with its code spans cut out, or None when it leaves a backtick run open."""
+    spans = code_spans(line)
+    if not all(closed for *_, closed in spans):
+        return None
+    parts, at = [], 0
+    for start, end, _, _ in spans:
+        parts.append(line[at:start])
+        at = end
+    return "`".join(parts + [line[at:]])
+
+
+def clean(line):
+    """Whether the line's code spans pair as they do on it alone: it closes every run, and
+    outside them it has no link but simple ones, no math, escape, table cell, comment or
+    tag, any of which could take a backtick first."""
+    outside = outside_spans(line)
+    return outside is not None and not UNSURE_RE.search(SIMPLE_LINK_RE.sub("", AUTOLINK_RE.sub(" ", outside)))
+
+
+def inert_lines(lines):
+    """The line numbers whose code spans hold only text: every line of the paragraph up to
+    and including it is clean, and no line before it opens an HTML block that a blank
+    line does not end."""
+    out, run, opened = set(), True, False
+    for n, line in enumerate(lines):
+        if not line.strip():
+            run = True
+        else:
+            run = run and clean(line)
+            if run and not opened:
+                out.add(n)
+        opened = opened or bool(HTML_BLOCK_RE.search(line))
+    return out
+
+
+def opens_span(line):
+    """Whether the line ends in a backtick run it leaves open, so a span may start with
+    the next line."""
+    return any(not closed and not contents.strip() for _, _, contents, closed in code_spans(line))
+
+
+def inline_query(line, before="", after=""):
+    """Whether the line may start an inline Dataview query: code that starts with "=", in
+    a span on the line, in one the line before leaves open, or in one the line leaves
+    open for the line after."""
+    if (QUERY_START_RE.match(line) and opens_span(before)) or (opens_span(line) and QUERY_START_RE.match(after)):
+        return True
+    return any(contents.lstrip().startswith("=") for _, _, contents, _ in code_spans(line))
+
+
+def active_reason(line, inert=False, before="", after=""):
+    """What Obsidian would make of the line beyond text, as (what it would do, what to
+    rewrite or None), or None. With inert, its code spans hold only text, though an
+    inline query in one still runs."""
+    if COMMENT_RE.search(line):
+        return "would read as a comment", "leave out <!--, --> and %%"
+    if RUN_RE.search(line) or inline_query(line, before, after):
+        return "would run or load", None
+    text = AUTOLINK_RE.sub(" ", outside_spans(line) if inert else line)
+    if HTML_RE.search(text):
+        return "would read as HTML", "write it without the angle brackets"
+    if any(m.group(1) is None or m.group(1) in html.entities.html5 for m in ENTITY_RE.finditer(text)):
+        return "would read as an HTML entity", "write the character itself"
+    if DEFINITION_RE.fullmatch(line):
+        return "would read as a link definition", "reword the start of the line"
+    return None
+
+
+def described(reason):
+    what, fix = reason
+    return f"Obsidian {what}, so {fix}" if fix else f"Obsidian {what}"
+
+
+def line_reason(text):
+    """active_reason for one line on its own, as an item, a reason or a backlog line."""
+    return active_reason(text, clean(text))
+
+
+def template_block(lines, n):
+    """Whether lines n to n + 2 are one of the template's Dataview blocks."""
+    return [line.rstrip() for line in lines[n:n + 3]] in (["```dataview", query, "```"] for query in TEMPLATE_QUERIES)
+
+
+def running_lines(lines, allow=False):
+    """The keys of the lines Obsidian would run, counted: those in a Dataview, DataviewJS,
+    Bases or JavaScript fence, its fence lines included, and those inside a Templater tag.
+    A fence may sit in a callout or a list. Other fences do not hide one, so a block runs
+    from any line that opens it to the first line that surely closes it. With allow, the
+    template's Dataview blocks are not counted, and their line numbers come back apart."""
+    out, allowed = collections.Counter(), set()
     fence, tag = None, False
-    for line in lines:
+    for n, line in enumerate(lines):
+        if n in allowed:
+            continue
+        if allow and fence is None and not tag and template_block(lines, n):
+            allowed.update(range(n, n + 3))
+            continue
         running = tag or "<%" in line or fence is not None
         for token in re.findall(r"<%|%>", line):
             tag = token == "<%"
@@ -1003,20 +1158,28 @@ def running_lines(lines):
                 fence, running = (depth, len(m.group(1)), m.group(2)), True
         if running and note_key(line):
             out[note_key(line)] += 1
-    return out
+    return out, allowed
 
 
 def active_line(old, new):
     """The refusal for a new note that adds a line Obsidian would run or load, or that
-    puts a line inside a block it runs, or None. Lines already there may stay."""
+    puts a line inside a block it runs, or None. Lines already there may stay, and so may
+    the template's Dataview blocks. The old note's are counted as running, so a line put
+    inside one is caught."""
     old_lines, new_lines = old.split("\n"), new.split("\n")
+    old_running, _ = running_lines(old_lines)
+    new_running, allowed = running_lines(new_lines, allow=True)
+    inert = inert_lines(new_lines)
     added = collections.Counter(map(note_key, new_lines)) - collections.Counter(map(note_key, old_lines))
-    for line in new_lines:
-        if added[note_key(line)] and ACTIVE_RE.search(line):
-            return f"the new note adds a line Obsidian would run or load: {line.rstrip()}"
-    grew = running_lines(new_lines) - running_lines(old_lines)
-    for line in new_lines:
-        if grew[note_key(line)]:
+    around = [""] + new_lines + [""]
+    for n, line in enumerate(new_lines):
+        if n not in allowed and added[note_key(line)]:
+            reason = active_reason(line, n in inert, around[n], around[n + 2])
+            if reason:
+                return f"the new note adds a line {described(reason)}: {line.rstrip()}"
+    grew = new_running - old_running
+    for n, line in enumerate(new_lines):
+        if n not in allowed and grew[note_key(line)]:
             return f"the new note puts a line inside a block Obsidian would run: {line.rstrip()}"
     return None
 

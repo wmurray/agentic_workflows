@@ -78,9 +78,11 @@ on two items with different text, or too many items in a capped section.
 
 An item's id is the first five words of its text, in letters a to z and digits, without
 link URLs, the estimate or a `(due: ...)` or `(by: ...)` date, so a re-dated item keeps its
-id. Its text, as `write` compares it, reads a link as its label and leaves out bold and code
-marks, so `Review [PR #12](url)` and `Review PR #12` are one item. An item with no such words, such as one in another script, gets `item-` and a hash of
-its text. An item repeated in several sections has one id, so one tick covers every copy.
+id. Its text, as `write` compares it, leaves out bold and code marks and keeps each link's
+address, so links to PR #12 in two repos are two items. A plain `Review PR #12` is the same
+item as the one linked `Review [PR #12](url)`, and its own item when two linked items have
+those words. Adding, removing or changing a link drops the item's tick. An item with no
+such words, such as one in another script, gets `item-` and a hash of its text. An item repeated in several sections has one id, so one tick covers every copy.
 When `write` replaces a list, an item whose text is unchanged keeps its id. Two different
 items whose ids would match, such as `Fix the C++ build` and `Fix the C# build`, each get a
 short hash of their text added to the id; an item already on the list keeps its id.
@@ -154,10 +156,12 @@ tags, as a row's does.
    and keeps the proposals. It prints, as `unread_ticks`, the items a person ticked on that
    list, which `/eod` never read when it did not run (say the lid was shut), and the run
    adds them to "Yesterday, I". It prints apart, as `run_ticks`, the items only an `/eod`
-   run ticked before it failed: nobody confirmed them, so the run plans them again. After an
-   `/eod` that wiped the list there are none. The runner keeps that report in
-   `run/daily-last-list.json` until a daily run succeeds, with today's list and note
-   written, so a retry after a failure still gets the ticks. `archive` deletes folders
+   run ticked before it failed: nobody confirmed them, so the run plans them again. It
+   prints as `unticked` the items outside the Radar that nobody ticked or gave a move, and
+   the run plans those again too. After an `/eod` that wiped the list there are none. The
+   runner keeps that report in `run/daily-last-list.json` until a daily run succeeds, with
+   today's list and note written, so a retry after a failure still gets the ticks. A retry
+   on a later day adds the failed run's list to that report. `archive` deletes folders
    dated more than 13 days ago. Then `/daily --unattended` runs `apply`, which files each
    clicked move and drops those proposals. Unclicked proposals stay and show again. Then
    it runs `promote`, which removes the Scheduled items dated today or earlier, sets the
@@ -179,11 +183,12 @@ tags, as a row's does.
 Nothing is filed until someone clicks. `apply` saves each clicked move's backlog line in
 the sidecar first, then writes the backlog whole or not at all, then drops the filed
 proposals. A line already in the backlog is not filed again, so an `apply` run again after
-a failure at any step files each move once.
+a failure at any step files each move once. A line with text Obsidian would act on (see
+[What note-put refuses and why](#what-note-put-refuses-and-why)) is not filed: `apply`
+prints it as `skipped` and the move goes back to unclicked, so it shows again.
 
-`promote` removes only the Scheduled lines it prints, each with the indented lines under it,
-which it prints as that item's `notes`, and changes only the `(last:)` dates of the
-Recurring lines it prints. It keeps what it pulled in the sidecar before writing, until a
+`promote` removes only the Scheduled lines it prints and changes only the `(last:)` dates
+of the Recurring lines it prints. Indented lines under a pulled line stay in the backlog. It keeps what it pulled in the sidecar before writing, until a
 list is written that day, so a `promote` after a failed run, the same day or a later one,
 prints those items again.
 
@@ -276,11 +281,36 @@ lines and empty template bullets (`-` or `- [ ]`) may go. So a run can fill and 
 never erase what someone wrote. It refuses to replace a symlink, and to read or write
 anything in a `.obsidian` folder, where the vault's plugins keep their settings and keys.
 
-Obsidian runs or fetches some text when it shows a note, so `note-put` refuses a new line
-that holds any of it: a DataviewJS block or inline `$=` query, a Templater tag, a JavaScript
-fence, an embed or image in any form, raw HTML, a link reference definition, or an HTML
-entity that could spell one. It refuses a new line inside a block Obsidian would run, in a
-callout or a list too, and a note with a line break other than LF.
+### What note-put refuses and why
+
+Obsidian and its plugins act on some text when they show a note: they fetch images, run
+queries and scripts, and hide lines inside comments. A run drafts its note from PR titles,
+tickets and earlier notes, which other people write, so `note-put` refuses a new line that
+holds any of it. That means `<!--`, `-->` or `%%`, which could hide the lines around them;
+an inline Dataview query (`` `= `` or `` `$= ``); a `dataview`, `dataviewjs`, `base`, `js` or
+`javascript` fence; a Templater tag (`<%`); an embed or image in any form (`![`); raw HTML,
+which is `<` followed by a letter, `!`, `?` or `/`; an HTML entity; and a link reference
+definition. A line added inside a block Obsidian would run is refused too, in a callout or
+a list as well, except the two Dataview blocks `daily.md`'s template puts in each new note,
+exactly as written there. A note with a line break other than LF is refused. The refusal
+names the line and, where there is one, the rewrite that passes. `write`, `propose` and
+`apply` hold items, reasons and backlog lines to the same rules, since those reach notes
+and the backlog. This is a denylist, so it is best effort. The settings that close these
+paths for good are Obsidian's: turn off Dataview's inline queries and JavaScript queries,
+and Templater's trigger on new files.
+
+Known limits:
+
+- `<T>`, `<Enter>` and other words in angle brackets read as tags, so they are refused
+  outside a code span. The message says to write them without the angle brackets.
+- `-->` written as an arrow is refused, since it closes a comment.
+- A code span holds only text on a line whose text outside its spans has no brackets
+  except simple links, and no `$`, `|`, `\` or tags. On any other line, `<` and `&` in a
+  span count as if outside it.
+- A line that ends inside an open code span is refused when the next line starts with `=`,
+  a `==highlight==` included, since the two could join into an inline query.
+- A fence in a quote inside a list item (``- > ```dataview``) is not tracked as a block, so
+  a line added inside one the note already has is not refused. A new line like that is.
 
 `TODO_WRITE_ROOT`, when set, fences `note-put`, `apply` and `promote` to one folder. The runner sets
 it to the vault, so a run with a temp vault cannot reach a real one.

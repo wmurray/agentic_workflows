@@ -10,6 +10,9 @@
 - [x] [2026-12-02] Send the survey
 - [ ] [2026-13-40] A date that is no date stays
   - [ ] [2026-12-01] An indented line stays
+  - Ask the on-call lead for the timeline
+	Notes from the retro, tab-indented
+  - [ ] [2026-12-01] Send the review to the team lead (due: 2026-12-01)
 
 ## 🔁 Recurring
 - [ ] [every: daily] Clear the review queue (last: 2026-12-07)

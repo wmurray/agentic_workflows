@@ -16,6 +16,7 @@
 - [ ] [2026-12-06] Draft the incident review
   - Ask the on-call lead for the timeline
 	Notes from the retro, tab-indented
+  - [ ] [2026-12-01] Send the review to the team lead (due: 2026-12-01)
 
 ## 🔁 Recurring
 - [ ] [every: daily] Clear the review queue (last: 2026-12-04)
