@@ -67,7 +67,16 @@ while [ $# -gt 0 ]; do
     --since)       SINCE="$2"; shift 2 ;;
     --jira-days)   JIRA_DAYS="$2"; shift 2 ;;
     --recent-days) RECENT_DAYS="$2"; shift 2 ;;
-    --repos)       REPOS="$2"; shift 2 ;;
+    --repos)
+      # Each repo is a folder name under SOURCE_DIR, so a "/" or ".." passed here (as the
+      # unattended gather may) cannot reach outside it. REPOS from your own environment is
+      # yours to set, nested paths included.
+      for repo in $2; do
+        case "$repo" in
+          */*|..|.) echo "workspace-context: --repos takes names of repos in SOURCE_DIR, got \"$repo\"" >&2; exit 1 ;;
+        esac
+      done
+      REPOS="$2"; shift 2 ;;
     -h|--help)     sed -n '2,33p' "$0"; exit 0 ;;
     *)             shift ;;
   esac

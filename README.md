@@ -13,6 +13,7 @@ agents/          Agent definitions (feature-planner, Rails, TypeScript, and Go s
 skills/          Slash commands loaded by Claude Code
 commands/        Daily/weekly/review workflow commands
 lib/             Shell helpers (workspace context, PR radar)
+apps/            Native apps built with swift build (the to-do panel)
 ```
 
 ---
@@ -139,6 +140,21 @@ round call `review-reply.sh` only when `REPLY_POST_WRAPPER` (or the profile fill
 points at it.
 
 See [`lib/review-toolkit/README.md`](lib/review-toolkit/README.md) for the guards and config.
+
+### `lib/todo/`
+
+The daily to-do list behind `/daily --unattended` and `/eod --unattended`. `todo.py` owns
+two local files: today's list and a sidecar of ticks and proposed backlog moves. Nothing is
+filed into the backlog until someone clicks a move. `run-unattended.sh` runs either
+command headless under `claude -p` with a tight allow list, and `launchd/` holds
+weekday LaunchAgent templates for it, with `schedule.py` to fill and check them. `serve.py`
+shows the list as a page on 127.0.0.1, with the checkboxes and move buttons.
+[`apps/todo-panel/`](apps/todo-panel/README.md) shows the same list in a floating
+menu-bar panel.
+`test/smoke.sh` runs it all with no network.
+
+See [`lib/todo/README.md`](lib/todo/README.md) for the file contract, the runner, the
+schedule and the page.
 
 ---
 
