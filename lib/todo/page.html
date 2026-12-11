@@ -192,13 +192,18 @@ function row(item, section) {
   const { body, estimate } = itemText(item.text);
   const id = `${section}:${item.id}`;
   const kicked = item.attrs && item.attrs.kicked;
-  return h("li", { class: item.done ? "item done" : "item" },
+  // A run's tick is not yours yet: the box stays clear, and one click confirms it.
+  const byRun = item.ticked === "run";
+  const confirmed = item.done && !byRun;
+  return h("li", { class: confirmed ? "item done" : "item" },
     h("input", {
-      type: "checkbox", id, checked: item.done, disabled: inFlight,
+      type: "checkbox", id, checked: confirmed, disabled: inFlight,
+      title: byRun ? "The run ticked this. Tick it to confirm it is done." : null,
       onchange: (e) => act("/api/tick", { id: item.id, undo: !e.target.checked }),
     }),
     h("label", { for: id },
       h("span", { class: "words" }, body),
+      byRun && h("span", { class: "chip today" }, "run ticked: confirm"),
       estimate && h("span", { class: "chip" }, `~${estimate}`),
       item.when && h("span", { class: item.when === "due today" ? "chip today" : "chip" }, item.when),
       kicked && h("span", { class: "chip" }, `kicked ${kicked}x`)));
@@ -257,7 +262,7 @@ function card(proposal) {
 function render() {
   const main = document.getElementById("main");
   if (!view) return;
-  const done = view.done, total = view.total;
+  const done = view.confirmed, total = view.total;
   document.getElementById("date").textContent = view.date ? shortDay(view.date) : "To-do";
   document.getElementById("count").textContent = total ? `${done} of ${total} done` : "";
   document.getElementById("bar").style.width = total ? `${(100 * done) / total}%` : "0";

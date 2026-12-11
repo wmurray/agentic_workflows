@@ -33,7 +33,7 @@ struct PanelView: View {
     }
 
     private var header: some View {
-        let done = store.view?.done ?? 0, total = store.view?.total ?? 0
+        let done = store.view?.confirmed ?? 0, total = store.view?.total ?? 0
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
                 Text(store.view?.heading ?? "To-do").font(.headline)
@@ -139,21 +139,23 @@ private struct ItemRow: View {
             if let number {
                 Text("\(number).").monospacedDigit().foregroundStyle(.secondary)
             }
-            Toggle(isOn: Binding(get: { item.done }, set: { _ in Task { await store.toggle(item) } })) {
+            Toggle(isOn: Binding(get: { item.confirmed }, set: { _ in Task { await store.toggle(item) } })) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Words(text: text, done: item.done)
+                    Words(text: text, done: item.confirmed)
                     chips(text.estimate)
                 }
             }
             .toggleStyle(.checkbox)
             .disabled(store.busy)
+            .help(item.byRun ? "The run ticked this. Tick it to confirm it is done." : "")
         }
     }
 
     @ViewBuilder private func chips(_ estimate: String?) -> some View {
         let kicked = item.attrs["kicked"]
-        if estimate != nil || item.when != nil || kicked != nil {
+        if estimate != nil || item.when != nil || kicked != nil || item.byRun {
             HStack(spacing: 4) {
+                if item.byRun { Chip(text: "run ticked: confirm", strong: true) }
                 if let estimate { Chip(text: "~\(estimate)") }
                 if let when = item.when { Chip(text: when, strong: when == "due today" && !item.done) }
                 if let kicked { Chip(text: "kicked \(kicked)x") }

@@ -71,26 +71,31 @@ The first line names the list's day. The five sections always appear, in this or
 Priorities holds at most 3 items and Radar at most 2; the others hold any number.
 
 A draft is the same shape without the header, the title or the markers. `write` refuses a
-draft with an unknown section, a line that is not a list item, an item with no estimate
-written as `(~15m)` or `(~2h)` at its end, a vague time ("a bit", "some time"), a due or by
-date that is not a real date, or too many items in a capped section.
+draft with no items, text before the first section heading, an unknown section, a line
+that is not a list item, an item with no estimate written as `(~15m)` or `(~2h)` at its
+end, a vague time ("a bit", "some time"), a due or by date that is not a real date, one id
+on two items with different text, or too many items in a capped section.
 
 An item's id is the first five words of its text, in letters a to z and digits, without
 link URLs, the estimate or a `(due: ...)` or `(by: ...)` date, so a re-dated item keeps its
-id. An item with no such words, such as one in another script, gets `item-` and a hash of
+id. Its text, as `write` compares it, reads a link as its label and leaves out bold and code
+marks, so `Review [PR #12](url)` and `Review PR #12` are one item. An item with no such words, such as one in another script, gets `item-` and a hash of
 its text. An item repeated in several sections has one id, so one tick covers every copy.
 When `write` replaces a list, an item whose text is unchanged keeps its id. Two different
 items whose ids would match, such as `Fix the C++ build` and `Fix the C# build`, each get a
 short hash of their text added to the id; an item already on the list keeps its id.
 A draft can pin an id with its own `<!-- id:... -->` marker. An item, a reason or a next
-date with a line break or another control character is refused. Bidirectional and
+date with a line break or another control character is refused, and so is one with text
+Obsidian would run or load once it reaches the backlog (see
+[Writing daily notes](#writing-daily-notes)). Bidirectional and
 zero-width characters are not control characters and pass, so an item can look different
 from its text.
 
 The checkboxes in `today.md` are always blank. Ticks live in the sidecar, each with a hash
 of the item's text: a tick holds only while the item's text, less its estimate and date
 tags, is the one ticked. A reworded item, or a new item that pins an old id, shows
-unticked, and `write` drops the ticks of items no longer on the list.
+unticked, and `write` drops the ticks of items no longer on the list. A tick saved before
+ticks carried a hash counts as a person's.
 
 ### Due and by dates
 
@@ -131,7 +136,8 @@ then by-items by date. Undated items, and the whole Step-by-step order, keep the
 
 A tick's `source` is `hand` for a tick from a display and `run` for one made with
 `TODO_RUN` set, by an unattended run. A run's tick never replaces a hand tick. `show` gives
-each row `done` and `ticked` (`"hand"`, `"run"` or null).
+each row `done` and `ticked` (`"hand"`, `"run"` or null), and counts both ticks in `done`
+and only hand ticks in `confirmed`.
 
 `show` also prints `offers`: the move buttons for the day it runs, each with its label and
 the dates it would file, such as
@@ -145,9 +151,11 @@ tags, as a row's does.
 
 1. Morning: before claude starts, the runner calls `archive`. It moves an earlier day's
    `today.md` and sidecar to `archive/<day>/`, starts the sidecar on today with no ticks,
-   and keeps the proposals. It prints the items ticked on that list, which `/eod` never
-   read when it did not run (say the lid was shut), and the run adds them to "Yesterday,
-   I". After an `/eod` that wiped the list there are none. The runner keeps that report in
+   and keeps the proposals. It prints, as `unread_ticks`, the items a person ticked on that
+   list, which `/eod` never read when it did not run (say the lid was shut), and the run
+   adds them to "Yesterday, I". It prints apart, as `run_ticks`, the items only an `/eod`
+   run ticked before it failed: nobody confirmed them, so the run plans them again. After an
+   `/eod` that wiped the list there are none. The runner keeps that report in
    `run/daily-last-list.json` until a daily run succeeds, with today's list and note
    written, so a retry after a failure still gets the ticks. `archive` deletes folders
    dated more than 13 days ago. Then `/daily --unattended` runs `apply`, which files each
@@ -165,16 +173,19 @@ tags, as a row's does.
    ticked has no move proposed on the list's day, unless given `--force`. So the run's
    ticks are possible and show as done, but an item leaves the plan only by a click: its
    tick, or its proposed move the next day. `wipe` then moves the list and the sidecar's
-   ticks to `archive/<day>/`, as `archive` does.
+   ticks to `archive/<day>/`, as `archive` does. A second list the same day goes to
+   `archive/<day>-2/`, and so on, so no list is archived over another.
 
 Nothing is filed until someone clicks. `apply` saves each clicked move's backlog line in
 the sidecar first, then writes the backlog whole or not at all, then drops the filed
 proposals. A line already in the backlog is not filed again, so an `apply` run again after
 a failure at any step files each move once.
 
-`promote` changes only the lines it prints and refuses to write a backlog where any other
-line would change. It keeps what it pulled in the sidecar before writing, so a second
-`promote` the same day prints the same items and changes nothing.
+`promote` removes only the Scheduled lines it prints, each with the indented lines under it,
+which it prints as that item's `notes`, and changes only the `(last:)` dates of the
+Recurring lines it prints. It keeps what it pulled in the sidecar before writing, until a
+list is written that day, so a `promote` after a failed run, the same day or a later one,
+prints those items again.
 
 ## Moves
 
@@ -219,8 +230,9 @@ To open it as a window of its own, with no tabs or address bar:
 open -na "Google Chrome" --args --app=http://127.0.0.1:7341/ --window-size=500,900
 ```
 
-The page shows the list's day, the done count, each section that has items, and the
-proposed moves with a button per offer. A button for a Warm or Ice that was not proposed
+The page shows the list's day, the count of items you ticked, each section that has items,
+and the proposed moves with a button per offer. An item only a run ticked shows with a clear
+box and a "run ticked: confirm" chip, and a click confirms it. A button for a Warm or Ice that was not proposed
 asks for what the move needs first: a date or a reason. A click on the proposed Warm or Ice
 reuses its date or reason. The page reloads the list every 5 seconds and when its window
 gains focus.
@@ -263,6 +275,12 @@ changes a line the note already has, in order. A checkbox may change state, and 
 lines and empty template bullets (`-` or `- [ ]`) may go. So a run can fill and tick but
 never erase what someone wrote. It refuses to replace a symlink, and to read or write
 anything in a `.obsidian` folder, where the vault's plugins keep their settings and keys.
+
+Obsidian runs or fetches some text when it shows a note, so `note-put` refuses a new line
+that holds any of it: a DataviewJS block or inline `$=` query, a Templater tag, a JavaScript
+fence, an embed or image in any form, raw HTML, a link reference definition, or an HTML
+entity that could spell one. It refuses a new line inside a block Obsidian would run, in a
+callout or a list too, and a note with a line break other than LF.
 
 `TODO_WRITE_ROOT`, when set, fences `note-put`, `apply` and `promote` to one folder. The runner sets
 it to the vault, so a run with a temp vault cannot reach a real one.

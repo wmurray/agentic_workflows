@@ -22,11 +22,11 @@ struct Fixture {
 
     /// Runs todo.py directly, outside the code under test, and returns its stdout.
     @discardableResult
-    func todo(_ arguments: String..., input: String = "") throws -> String {
+    func todo(_ arguments: String..., input: String = "", env: [String: String] = [:]) throws -> String {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = ["python3", Fixture.script] + arguments
-        process.environment = environment
+        process.environment = environment.merging(env) { $1 }
         let stdin = Pipe(), stdout = Pipe()
         process.standardInput = stdin
         process.standardOutput = stdout

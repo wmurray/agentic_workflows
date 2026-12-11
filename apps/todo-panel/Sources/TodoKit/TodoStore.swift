@@ -39,7 +39,7 @@ public final class TodoStore {
     }
 
     public func toggle(_ item: TodoView.Item) async {
-        await act { try await $0.tick(item.id, undo: item.done) }
+        await act { try await $0.tick(item.id, undo: item.confirmed) }
     }
 
     public func choose(_ id: String, move: String, next: String? = nil, reason: String? = nil) async {

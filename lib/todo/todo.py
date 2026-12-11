@@ -192,9 +192,10 @@ def words(text):
 
 
 def norm(text):
-    """The item's text as a key: lowercased, spaces collapsed, without the time estimate or
-    a due or by date. Punctuation and letters outside a-z count, so "Fix C++" and "Fix C#"
-    are different items."""
+    """The item's text as a key: lowercased, spaces collapsed, links as their labels, without
+    bold or code marks, the time estimate or a due or by date. Other punctuation and letters
+    outside a-z count, so "Fix C++" and "Fix C#" are different items."""
+    text = re.sub(r"[*`]", "", LINK_RE.sub(r"\1", text))
     return " ".join(ESTIMATE_RE.sub("", TAG_RE.sub("", text)).lower().split())
 
 
@@ -226,6 +227,9 @@ def parse_draft(text, known=None):
             raise Refused(f'not a list item under "{current}": {line.strip()}')
         if CONTROL_RE.search(item["text"]):
             raise Refused(f'an item under "{current}" has a control character')
+        # An item's text reaches the backlog through a proposal and apply.
+        if ACTIVE_RE.search(item["text"]):
+            raise Refused(f'an item under "{current}" has text Obsidian would run or load: {item["text"]}')
         if not ESTIMATE_RE.search(item["text"]):
             raise Refused(f"no time estimate like (~15m): {item['text']}")
         vague = VAGUE_RE.search(item["text"])
@@ -243,6 +247,14 @@ def parse_draft(text, known=None):
         ids = [item["id"] for item in items]
         for twice in sorted({i for i in ids if ids.count(i) > 1}):
             raise Refused(f'id "{twice}" appears twice under "{name}"')
+    # One tick marks every item with an id, so one id never covers two different items.
+    texts = {}
+    for item in (item for items in sections.values() for item in items):
+        texts.setdefault(item["id"], {}).setdefault(norm(item["text"]), item["text"])
+    for item_id, seen in texts.items():
+        if len(seen) > 1:
+            first, second = list(seen.values())[:2]
+            raise Refused(f'id "{item_id}" is on two items with different text: "{first}" and "{second}"')
     for name, cap in CAPS.items():
         if len(sections[name]) > cap:
             raise Refused(f'"{name}" holds at most {cap} items, got {len(sections[name])}')
@@ -315,6 +327,9 @@ def cmd_write(args):
         state["ticks"] = {i: t for i, t in state["ticks"].items()
                           if i in firsts and tick_of(state, firsts[i])}
         atomic_write(list_path(), render(today(), sections))
+        record = state.get("promoted")
+        if isinstance(record, dict) and record.get("date") == today().isoformat():
+            record["written"] = True
     print(list_path())
     return 0
 
@@ -367,6 +382,9 @@ def tick_of(state, item):
     """The item's tick, when it was made while the item had the text it has now. A pinned id
     on a new item does not inherit the old item's tick."""
     tick = state["ticks"].get(item["id"])
+    if isinstance(tick, str):
+        # A tick saved before ticks carried a hash and a source: only a click made those.
+        return {"at": tick, "hash": text_hash(item), "source": "hand"}
     if isinstance(tick, dict) and tick.get("hash") == text_hash(item):
         return tick
     return None
@@ -430,6 +448,7 @@ def view():
     return {
         "date": date.isoformat() if date else None,
         "done": sum(1 for t in ticks.values() if t),
+        "confirmed": sum(1 for t in ticks.values() if by_hand(t)),
         "total": len(ticks),
         "sections": out,
         "proposals": [dict(p, text=TAG_RE.sub("", p["text"]), label=move_label(p),
@@ -583,6 +602,8 @@ def check_fields(item_id, move, next_date, reason):
     for field, value in (("next date", next_date), ("reason", reason)):
         if value is not None and CONTROL_RE.search(value):
             raise Refused(f'"{item_id}" has a line break or other control character in its {field}')
+        if value is not None and ACTIVE_RE.search(value):
+            raise Refused(f'"{item_id}" has text Obsidian would run or load in its {field}')
     if move not in MOVES:
         raise Refused(f'unknown move "{move}" for "{item_id}", use {", ".join(MOVES[:-1])} or drop')
     if move == "warm" and not is_date(next_date):
@@ -685,7 +706,7 @@ def cmd_wipe(args):
                     raise Refused(f'"{item_id}" was ticked by the run, not by you, and has no proposed move: '
                                   "propose drop, or wipe --force")
                 raise Refused(f'"{item_id}" is unticked and has no proposed move: propose one, or wipe --force')
-        folder = os.path.join(archive_dir(), list_date.isoformat())
+        folder = archive_folder(list_date)
         os.makedirs(folder, exist_ok=True)
         atomic_write(os.path.join(folder, "today.state.json"), json.dumps(state, indent=2) + "\n")
         os.replace(list_path(), os.path.join(folder, "today.md"))
@@ -697,35 +718,53 @@ def archive_dir():
     return os.path.join(todo_dir(), "archive")
 
 
+ARCHIVE_NAME_RE = re.compile(r"(\d{4}-\d{2}-\d{2})(?:-\d+)?")
+
+
+def archive_folder(day, new=True):
+    """archive/<day>, or <day>-2, -3 and on when that day had more than one list. With new,
+    the first that holds no list yet; without, the last that holds one."""
+    base = os.path.join(archive_dir(), day.isoformat())
+    folder, last, n = base, base, 1
+    while os.path.exists(os.path.join(folder, "today.md")):
+        last, n = folder, n + 1
+        folder = f"{base}-{n}"
+    return folder if new else last
+
+
 def cmd_archive(args):
     """Move an earlier day's list and sidecar to archive/<day>/ before /daily writes today's.
 
     The sidecar starts on today with no ticks and keeps its proposals, so the next apply
-    still files them. Prints the items ticked on that list, which /eod never read if it
-    did not run.
+    still files them. Prints the items you ticked on that list, which /eod never read if it
+    did not finish, and apart from them the items only an unattended run ticked, which are
+    not done until you say so.
     """
-    report = {"date": None, "folder": None, "unread_ticks": []}
+    report = {"date": None, "folder": None, "unread_ticks": [], "run_ticks": []}
     with locked_state() as state:
         list_date, sections = read_list()
         day = list_date or datetime.date.fromisoformat(state["date"])
         if day < today():
-            folder = os.path.join(archive_dir(), day.isoformat())
+            # With no list, /eod's wipe archived it with the state of that moment: keep that.
+            folder = archive_folder(day, new=list_date is not None)
             os.makedirs(folder, exist_ok=True)
             kept = os.path.join(folder, "today.state.json")
             if list_date is not None:
                 os.replace(list_path(), os.path.join(folder, "today.md"))
             if list_date is not None or not os.path.exists(kept):
-                # With no list, /eod's wipe archived it with the state of that moment: keep that.
                 atomic_write(kept, json.dumps(state, indent=2) + "\n")
-            ticked = [TAG_RE.sub("", ESTIMATE_RE.sub("", item["text"]))
-                      for item in first_items(sections).values() if tick_of(state, item)]
-            report = {"date": day.isoformat(), "folder": folder, "unread_ticks": ticked}
+            ticks = [(TAG_RE.sub("", ESTIMATE_RE.sub("", item["text"])), tick_of(state, item))
+                     for item in first_items(sections).values()]
+            report = {"date": day.isoformat(), "folder": folder,
+                      "unread_ticks": [text for text, tick in ticks if by_hand(tick)],
+                      "run_ticks": [text for text, tick in ticks if tick and not by_hand(tick)]}
             state["date"] = today().isoformat()
             state["ticks"] = {}
     oldest = (today() - datetime.timedelta(days=13)).isoformat()
     with contextlib.suppress(FileNotFoundError):
         for name in os.listdir(archive_dir()):
-            if is_date(name) and name < oldest:
+            m = ARCHIVE_NAME_RE.fullmatch(name)
+            if m and is_date(m.group(1)) and m.group(1) < oldest:
                 shutil.rmtree(os.path.join(archive_dir(), name))
     print(json.dumps(report))
     return 0
@@ -790,6 +829,9 @@ def cmd_apply(args):
             if proposal["choice"]["move"] != "drop":
                 proposal.setdefault("line", backlog_line(proposal))
         save_state(state)
+        for proposal in chosen:
+            if ACTIVE_RE.search(proposal.get("line", "")):
+                raise Refused(f'"{proposal["id"]}" would file a line Obsidian would run or load: {proposal["line"]}')
         lines = read_text(path).split("\n")
         there = {line.rstrip("\r") for line in lines}
         due = [p for p in chosen if "line" in p and p["line"] not in there]
@@ -833,27 +875,31 @@ def recurring_due(every, last, day):
 
 def promoted(lines, day):
     """The backlog with due Scheduled lines removed and due Recurring lines' (last:) set
-    to day, and what that pulled. Every other byte stays."""
+    to day, and what that pulled. A pulled line's indented lines leave with it, as its notes.
+    Every other byte stays."""
     out = {"scheduled": [], "recurring": []}
     drop, bump = set(), {}
-    for n in section_span(lines, "Scheduled") or ():
+    span = section_span(lines, "Scheduled") or range(0)
+    for n in span:
         m = SCHEDULED_RE.fullmatch(lines[n].rstrip())
         if m and is_date(m.group(1)) and m.group(1) <= day.isoformat():
             drop.add(n)
-            out["scheduled"].append({"date": m.group(1), "text": m.group(2)})
+            pulled = {"date": m.group(1), "text": m.group(2)}
+            notes = []
+            for k in range(n + 1, span.stop):
+                if not lines[k].strip() or lines[k][0] not in " \t":
+                    break
+                drop.add(k)
+                notes.append(lines[k].strip())
+            if notes:
+                pulled["notes"] = notes
+            out["scheduled"].append(pulled)
     for n in section_span(lines, "Recurring") or ():
         m = RECURRING_RE.fullmatch(lines[n].rstrip())
         if m and recurring_due(m.group(1).lower(), m.group(3), day):
             bump[n] = lines[n][:m.start(3)] + day.isoformat() + lines[n][m.end(3):]
             out["recurring"].append({"every": m.group(1).lower(), "text": m.group(2)})
     new = [bump.get(n, line) for n, line in enumerate(lines) if n not in drop]
-    # The lost-line guard: what left the file is exactly the pulled lines and the old
-    # forms of the bumped ones, and what arrived is exactly the bumped ones' new forms.
-    gone = collections.Counter(lines) - collections.Counter(new)
-    came = collections.Counter(new) - collections.Counter(lines)
-    if (gone != collections.Counter([lines[n] for n in drop] + [lines[n] for n in bump])
-            or came != collections.Counter(bump.values())):
-        raise Refused("promote would change a line it does not print; the backlog is as it was")
     return new, out
 
 
@@ -862,7 +908,8 @@ def cmd_promote(args):
     Recurring ones, done here so the run never edits the backlog itself.
 
     Prints what it pulled as JSON. What it pulled is kept in the sidecar before the backlog
-    is written, so a second promote the same day prints it again, as after a failed run.
+    is written, until a list is written that day, so a retry after a failed run prints it
+    again, on the same day or a later one.
     """
     path = backlog_arg(args, "promote")
     day = today()
@@ -870,10 +917,15 @@ def cmd_promote(args):
         lines = read_text(path).split("\n")
         new, pulled = promoted(lines, day)
         record = state.get("promoted")
-        if not (isinstance(record, dict) and record.get("date") == day.isoformat()):
-            record = {"date": day.isoformat(), "scheduled": [], "recurring": []}
+        if not (isinstance(record, dict)
+                and (record.get("date") == day.isoformat() or record.get("written", True) is False)):
+            record = {"scheduled": [], "recurring": [], "written": False}
+        record["date"] = day.isoformat()
         for kind in ("scheduled", "recurring"):
-            record[kind] += [p for p in pulled[kind] if p not in record[kind]]
+            added = [p for p in pulled[kind] if p not in record[kind]]
+            record[kind] += added
+            if added:
+                record["written"] = False
         state["promoted"] = record
         save_state(state)
         if new != lines:
@@ -899,34 +951,56 @@ def lost_line(old, new):
 
 
 # What Obsidian runs or fetches when it shows a note: DataviewJS blocks and inline queries,
-# Templater tags, JavaScript fences, embeds, remote images, and frames or scripts.
+# Templater tags, JavaScript fences, embeds and images in any form, raw HTML, link reference
+# definitions, and the entities that could spell any of them. A line may sit in a callout
+# or a list, so a fence or a definition may follow ">", list markers and indent.
+CONTAINER = r"[\s>*+\-\d.)]*"
 ACTIVE_RE = re.compile(
-    r"dataviewjs|`\$=|<%|%>|^\s*(```|~~~)\s*(js|javascript)\b|!\[\[|!\[[^\]]*\]\(\s*<?[a-z][a-z0-9+.-]*:"
-    r"|<\s*(iframe|script|object|embed)\b", re.IGNORECASE)
-FENCE_RE = re.compile(r" {0,3}(`{3,}|~{3,})\s*([^`\s]*)")
+    r"dataviewjs|\$=|<%|%>|!\[|<\s*/?\s*[a-z]|&#|&[a-z]+;"
+    r"|^" + CONTAINER + r"(```|~~~)\s*(js|javascript)\b|^" + CONTAINER + r"\[[^\]]+\]:\s*\S", re.IGNORECASE)
+QUOTE_RE = re.compile(r"(?:[ \t]*>[ \t]?)*")
+OPENER_RE = re.compile(r"((?:[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+)*[ \t]*)(`{3,}|~{3,})[ \t]*([^`\s]*)")
+CLOSER_RE = re.compile(r"([ \t]*)(`{3,}|~{3,})[ \t]*")
 RUNNING_FENCES = {"dataviewjs", "js", "javascript"}
 # Line breaks that Python's splitlines and Obsidian may read as one, besides LF.
 OTHER_BREAKS = "\r\f\v\x1c\x1d\x1e\x85\u2028\u2029"
 
 
+def quoted(line):
+    """The line's quote depth, as a callout or blockquote nests it, and the rest of it."""
+    prefix = QUOTE_RE.match(line).group()
+    return prefix.count(">"), line[len(prefix):]
+
+
+def closes(line, fence):
+    """Whether line surely ends the running fence (depth, column, marker). It counts only
+    when Obsidian could not read it as a line inside the block: quoted no deeper, indented
+    no further, so a tab counts four columns here and one in the opener."""
+    depth, rest = quoted(line)
+    m = CLOSER_RE.fullmatch(rest)
+    return bool(m and depth <= fence[0] and len(m.group(1).replace("\t", "    ")) <= fence[1]
+                and m.group(2)[0] == fence[2][0] and len(m.group(2)) >= len(fence[2]))
+
+
 def running_lines(lines):
     """The keys of the lines Obsidian would run, counted: those in a dataviewjs or
-    JavaScript fence, its fence lines included, and those inside a Templater tag."""
+    JavaScript fence, its fence lines included, and those inside a Templater tag. A fence
+    may sit in a callout or a list. Other fences do not hide one, so a block runs from any
+    line that opens it to the first line that surely closes it."""
     out = collections.Counter()
-    fence, runs, tag = None, False, False
+    fence, tag = None, False
     for line in lines:
-        running = tag or "<%" in line
+        running = tag or "<%" in line or fence is not None
         for token in re.findall(r"<%|%>", line):
             tag = token == "<%"
-        m = FENCE_RE.match(line)
-        if fence is None and m:
-            fence, runs = m.group(1), m.group(2).lower() in RUNNING_FENCES
-            running = running or runs
-        elif fence is not None:
-            running = running or runs
-            closer = re.fullmatch(r" {0,3}(`{3,}|~{3,})\s*", line)
-            if closer and closer.group(1)[0] == fence[0] and len(closer.group(1)) >= len(fence):
+        if fence is not None:
+            if closes(line, fence):
                 fence = None
+        else:
+            depth, rest = quoted(line)
+            m = OPENER_RE.match(rest)
+            if m and m.group(3).lower() in RUNNING_FENCES:
+                fence, running = (depth, len(m.group(1)), m.group(2)), True
         if running and note_key(line):
             out[note_key(line)] += 1
     return out

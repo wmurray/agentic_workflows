@@ -43,6 +43,20 @@ final class TodoStoreTests: XCTestCase {
         XCTAssertEqual(store.view?.done, 0)
     }
 
+    func testAClickOnATickTheRunMadeConfirmsItAsYours() async throws {
+        try fixture.writeDay()
+        try fixture.todo("tick", "pr-12", env: ["TODO_RUN": "eod"])
+        await store.refresh()
+        let item = try XCTUnwrap(store.view?.sections.flatMap(\.items).first { $0.id == "pr-12" })
+        XCTAssertTrue(item.byRun)
+        XCTAssertEqual(store.view.map { "\($0.done) \($0.confirmed) \($0.badge)" }, "1 0 5 left")
+        await store.toggle(item)
+        let after = try XCTUnwrap(store.view?.sections.flatMap(\.items).first { $0.id == "pr-12" })
+        XCTAssertEqual(after.ticked, "hand")
+        XCTAssertFalse(after.byRun)
+        XCTAssertEqual(store.view.map { "\($0.done) \($0.confirmed) \($0.badge)" }, "1 1 4 left")
+    }
+
     func testARefusalStaysUntilDismissedOrALaterActionWorks() async throws {
         try fixture.writeDay()
         await store.refresh()

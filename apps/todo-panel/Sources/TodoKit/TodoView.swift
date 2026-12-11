@@ -4,6 +4,8 @@ import Foundation
 public struct TodoView: Decodable, Equatable, Sendable {
     public var date: String?
     public var done: Int
+    /// Ticked by you, the ones a display counts as done.
+    public var confirmed: Int
     public var total: Int
     public var sections: [Section]
     public var proposals: [Proposal]
@@ -19,6 +21,8 @@ public struct TodoView: Decodable, Equatable, Sendable {
         public var text: String
         public var attrs: [String: String]
         public var done: Bool
+        /// Who ticked it: "hand" for a click, "run" for an unattended run.
+        public var ticked: String?
         public var due: String?
         public var by: String?
         public var when: String?
@@ -45,10 +49,16 @@ public struct TodoView: Decodable, Equatable, Sendable {
     }
 }
 
+extension TodoView.Item {
+    /// Ticked by an unattended run and not yet by you: it shows apart, and a click confirms it.
+    public var byRun: Bool { ticked == "run" }
+    public var confirmed: Bool { done && !byRun }
+}
+
 extension TodoView {
     public var badge: String {
         guard total > 0 else { return "" }
-        return done < total ? "\(total - done) left" : "all done"
+        return confirmed < total ? "\(total - confirmed) left" : "all done"
     }
 
     /// The list's day as the page heads it ("Mon 12-07"), in any locale or time zone.

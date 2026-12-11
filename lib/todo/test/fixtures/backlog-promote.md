@@ -13,6 +13,9 @@
 - [ ] [2026-13-40] A date that is no date stays
   - [ ] [2026-12-01] An indented line stays
 - [ ] [2026-12-05] Trailing spaces stay out of the text   
+- [ ] [2026-12-06] Draft the incident review
+  - Ask the on-call lead for the timeline
+	Notes from the retro, tab-indented
 
 ## 🔁 Recurring
 - [ ] [every: daily] Clear the review queue (last: 2026-12-04)

@@ -3,7 +3,7 @@ import XCTest
 
 final class TodoViewTests: XCTestCase {
     func view(date: String? = "2026-12-07", done: Int, total: Int) -> TodoView {
-        TodoView(date: date, done: done, total: total, sections: [], proposals: [], offers: [])
+        TodoView(date: date, done: done, confirmed: done, total: total, sections: [], proposals: [], offers: [])
     }
 
     func testTheBadgeCountsWhatIsLeft() {

@@ -101,7 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             statusItem.button?.title = badge
             statusItem.button?.imagePosition = badge.isEmpty ? .imageOnly : .imageLeading
             statusItem.button?.toolTip = store.refreshError
-                ?? view.map { $0.total > 0 ? "\($0.done) of \($0.total) done" : "No list yet" }
+                ?? view.map { $0.total > 0 ? "\($0.confirmed) of \($0.total) done" : "No list yet" }
         } onChange: { [weak self] in
             Task { @MainActor in self?.trackBadge() }
         }
