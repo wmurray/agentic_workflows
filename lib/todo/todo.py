@@ -23,10 +23,12 @@ import json
 import os
 import pwd
 import re
+import secrets
 import shutil
 import stat
 import sys
 import tempfile
+import urllib.parse
 
 SECTIONS = [
     "Priorities",
@@ -231,9 +233,9 @@ def slug(text, count=5):
 
 
 # /daily and /eod word the same work differently from day to day. Two items are the same
-# work when they share SAME_LINKS link targets, or share one and LINKED_OVERLAP of their
-# other words. With no link on either, UNLINKED_OVERLAP of their words is enough.
-SAME_LINKS = 2
+# work when they share a link target and LINKED_OVERLAP of their other words, however many
+# links they share, since an epic or a spec can head many different PRs. With no link on
+# either, they need UNLINKED_OVERLAP of their words.
 LINKED_OVERLAP = 0.5
 UNLINKED_OVERLAP = 0.7
 FILLER = frozenset("the a an of on to for and in with is at by".split())
@@ -241,11 +243,23 @@ FILLER = frozenset("the a an of on to for and in with is at by".split())
 EDGES = ".,;:!?()[]{}<>\"'*`"
 
 
+def link_target(url):
+    """A link's address as matched: its scheme and host lowercased, without a #fragment or a
+    trailing slash. An empty address is no link."""
+    try:
+        parts = urllib.parse.urlsplit(url.strip())
+    except ValueError:
+        return url.strip()
+    target = urllib.parse.urlunsplit((parts.scheme.lower(), parts.netloc.lower(), parts.path.rstrip("/"), parts.query, ""))
+    return target or None
+
+
 def work_key(text):
     """The link targets and the other words an item is matched by: lowercased, without the
     links, the time estimate, a due or by date or a filler word."""
     rest = TAG_RE.sub("", ESTIMATE_RE.sub("", LINK_RE.sub(" ", text)))
-    return {m.group(2) for m in LINK_RE.finditer(text)}, {w.strip(EDGES) for w in rest.lower().split()} - FILLER - {""}
+    links = {link_target(m.group(2)) for m in LINK_RE.finditer(text)} - {None}
+    return links, {w.strip(EDGES) for w in rest.lower().split()} - FILLER - {""}
 
 
 def overlap(a, b):
@@ -254,10 +268,9 @@ def overlap(a, b):
 
 def same_work(a, b):
     """Whether two work_key()s are the same work."""
-    shared = len(a[0] & b[0])
     if not (a[0] or b[0]):
-        return overlap(a[1], b[1]) >= UNLINKED_OVERLAP
-    return shared >= SAME_LINKS or (shared > 0 and overlap(a[1], b[1]) >= LINKED_OVERLAP)
+        return bool(a[1] and b[1]) and overlap(a[1], b[1]) >= UNLINKED_OVERLAP
+    return bool(a[0] & b[0]) and overlap(a[1], b[1]) >= LINKED_OVERLAP
 
 
 # /daily builds the list afresh from the review queue and the tracker, so an item dropped
@@ -278,25 +291,31 @@ def read_drops():
         return []
     except ValueError:
         drops = None
-    if not (isinstance(drops, list) and all(
-            isinstance(d, dict) and is_date(d.get("expires"))
-            and isinstance(d.get("links"), list) and isinstance(d.get("words"), list) for d in drops)):
+    if not (isinstance(drops, list) and all(is_drop(d) for d in drops)):
         raise Refused(f"{drops_path()} is not a list of drops; move it aside and todo.py starts a new one")
-    return [d for d in drops if today().isoformat() < d["expires"]]
+    return [d for d in drops if today() < as_date(d["expires"])]
+
+
+def is_drop(d):
+    """Whether d is a drop as remember() writes it, expiring no later than DROP_DAYS after its day."""
+    strings = lambda v: isinstance(v, list) and all(isinstance(s, str) for s in v)
+    if not (isinstance(d, dict) and isinstance(d.get("text"), str) and strings(d.get("links")) and strings(d.get("words"))):
+        return False
+    day, expires = as_date(d.get("day")), as_date(d.get("expires"))
+    return bool(day and expires) and day <= expires <= day + datetime.timedelta(days=DROP_DAYS)
 
 
 def drop_key(drop):
     return set(drop["links"]), set(drop["words"])
 
 
-def remember(group, move):
+def remember(group, move, drops):
     """Under the lock, after a click on a card: a drop is remembered by each wording on the
     card for DROP_DAYS, and any other move forgets an earlier drop of the same work."""
     wordings = {}
     for p in group:
         links, words = work_key(p["text"])
         wordings.setdefault((frozenset(links), frozenset(words)), p["text"])
-    drops = read_drops()
     kept = [d for d in drops if not any(same_work(drop_key(d), key) for key in wordings)]
     if move == "drop":
         day = today()
@@ -611,23 +630,36 @@ def view():
         "confirmed": sum(1 for t in ticks.values() if by_hand(t)),
         "total": len(ticks),
         "sections": out,
-        "proposals": [card(g) for g in grouped([current(p, buttons) for p in state["proposals"]])],
+        "proposals": [card(card_id, g) for card_id, g in cards([current(p, buttons) for p in state["proposals"]])],
         "offers": buttons,
     }
 
 
+def click_of(proposal, index):
+    """The click that chose a proposal, or None. A choice saved before clicks were stamped
+    belongs to its own proposal alone."""
+    choice = proposal["choice"]
+    return choice and choice.get("click", f"own:{index}")
+
+
 def grouped(proposals):
     """The proposals in groups of the same work, newest first in each, and the groups in the
-    order of their newest. A proposal joins the first group holding one it matches or one with
-    its id, which a card is clicked by."""
+    order of their newest. A proposal joins the first group holding one with its text or the
+    same work, unless the group holds another click, or another item from its own list."""
     keys = [work_key(p["text"]) for p in proposals]
+    texts = [norm(p["text"]) for p in proposals]
+    clicks = [click_of(p, i) for i, p in enumerate(proposals)]
 
-    def joins(i, j):
-        return proposals[i]["id"] == proposals[j]["id"] or same_work(keys[i], keys[j])
+    def matches(i, j):
+        return texts[i] == texts[j] or same_work(keys[i], keys[j])
+
+    def apart(i, j):
+        a, b = proposals[i], proposals[j]
+        return clicks[i] != clicks[j] or (a.get("proposed_on") == b.get("proposed_on") and a["id"] != b["id"])
 
     groups = []
     for i in sorted(range(len(proposals)), key=lambda i: (proposals[i].get("proposed_on") or "", i), reverse=True):
-        group = next((g for g in groups if any(joins(i, j) for j in g)), None)
+        group = next((g for g in groups if any(matches(i, j) for j in g) and not any(apart(i, j) for j in g)), None)
         if group is None:
             groups.append([i])
         else:
@@ -635,13 +667,27 @@ def grouped(proposals):
     return [[proposals[i] for i in g] for g in sorted(groups, key=lambda g: g[0])]
 
 
-def card(group):
+def cards(proposals):
+    """The groups with the id a click names each by: its newest proposal's id, with a digest
+    of that proposal added when two groups share it."""
+    groups = grouped(proposals)
+    shared = collections.Counter(g[0]["id"] for g in groups)
+
+    def card_id(lead):
+        if shared[lead["id"]] == 1:
+            return lead["id"]
+        return lead["id"] + "-" + digest(json.dumps([lead.get("proposed_on"), lead["text"], lead["choice"]], sort_keys=True), 4)
+
+    return [(card_id(g[0]), g) for g in groups]
+
+
+def card(card_id, group):
     """One group as a display shows it: its newest proposal, the other days it was proposed,
-    and the choice made for any of them."""
+    and the click that chose them all, if one did."""
     lead = group[0]
-    choice = next((p["choice"] for p in group if p["choice"]), None)
+    choice = lead["choice"]
     days = {d for p in group for d in [p.get("proposed_on"), *p.get("earlier", [])]} - {lead.get("proposed_on"), None}
-    return dict(lead, text=TAG_RE.sub("", lead["text"]), label=move_label(lead),
+    return dict(lead, id=card_id, text=TAG_RE.sub("", lead["text"]), label=move_label(lead),
                 choice=choice and dict(choice, label=move_label(choice)), also_proposed=sorted(days))
 
 
@@ -725,12 +771,19 @@ def cmd_tick(args):
 MOVES = ["tomorrow", "today", "week", "nextweek", "warm", "ice", "drop"]
 
 
+def as_date(value):
+    """value as a date when it is one written YYYY-MM-DD, else None. Python 3.11 and later
+    also read other forms, such as 20261207, which todo.py does not write."""
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+        try:
+            return datetime.date.fromisoformat(value)
+        except ValueError:
+            pass
+    return None
+
+
 def is_date(value):
-    try:
-        datetime.date.fromisoformat(value)
-        return True
-    except (TypeError, ValueError):
-        return False
+    return as_date(value) is not None
 
 
 def days_off():
@@ -872,9 +925,8 @@ def cmd_propose(args):
 
     Every item outside the Radar and Meetings that you did not tick needs exactly one move,
     including one an unattended run ticked; Radar items already live in the backlog, and
-    meetings take no tick. A new proposal replaces an item's old one, found by its id or, as a
-    list written on a new day may give the item a new id, by its text. Other proposals stay
-    until someone chooses them.
+    meetings take no tick. A new proposal replaces an unchosen one with the same text. Other
+    proposals stay until a click files them, and `show` puts those for the same work on one card.
     """
     moves = read_moves(args)
     list_date, sections = read_list()
@@ -891,7 +943,7 @@ def cmd_propose(args):
                     raise Refused(f'no move for "{item_id}", which the run ticked: propose drop')
                 raise Refused(f'no move for "{item_id}"')
         dated = {m["id"]: resolve(m["id"], m["move"], list_date, m.get("next")) for m in moves.values()}
-        replaced = {i: [p for p in state["proposals"] if replaces(p, i, items[i]["text"])] for i in moves}
+        replaced = {i: [p for p in state["proposals"] if replaces(p, items[i]["text"])] for i in moves}
         gone = {id(p) for old in replaced.values() for p in old}
         kept = [p for p in state["proposals"] if id(p) not in gone]
         state["proposals"] = kept + [{
@@ -909,28 +961,27 @@ def cmd_propose(args):
     return 0
 
 
-def replaces(proposal, item_id, text):
-    """Whether a new proposal for an item replaces an old one: an unchosen one for the same
-    item, found by its id, its text or the same work in other words. A choice is never lost."""
-    return not proposal["choice"] and (
-        proposal["id"] == item_id or norm(proposal["text"]) == norm(text)
-        or same_work(work_key(proposal["text"]), work_key(text)))
+def replaces(proposal, text):
+    """Whether a new proposal for an item replaces an old one: an unchosen one with the same
+    text. An id alone can name another item on another day, and a choice is never lost."""
+    return not proposal["choice"] and norm(proposal["text"]) == norm(text)
 
 
 def cmd_choose(args):
     """choose ID MOVE [--next YYYY-MM-DD] [--reason TEXT]: a click on a proposed move.
 
     Dates for tomorrow and this week count from the day of the click. Choosing the move
-    that was proposed reuses its next date or reason when none is given. The click is for
-    every proposal on the item's card.
+    that was proposed reuses its next date or reason when none is given. ID is the card's
+    id from `show`, and the click is for every proposal on the card.
     """
     rest = args[2:]
     flags = dict(zip(rest[::2], rest[1::2]))
     if len(args) < 2 or len(rest) % 2 or not set(flags) <= {"--next", "--reason"}:
         raise Refused("usage: choose ID MOVE [--next YYYY-MM-DD] [--reason TEXT]")
     item_id, move = args[0].lower(), args[1]
-    with locked_state() as state:
-        group = next((g for g in grouped(state["proposals"]) if any(p["id"] == item_id for p in g)), None)
+    with locked():
+        state = read_state()
+        group = next((g for card_id, g in cards(state["proposals"]) if card_id == item_id), None)
         if group is None:
             raise Refused(f'no proposed move for "{item_id}"')
         proposal = group[0]
@@ -939,11 +990,15 @@ def cmd_choose(args):
         reason = flags.get("--reason") or (proposal["reason"] if same else None)
         check_fields(item_id, move, next_date, reason)
         date, by = resolve(item_id, move, today(), next_date)
+        drops = read_drops()
+        click = secrets.token_hex(6)
         for p in group:
-            p["choice"] = {"move": move, "date": date, "by": by, "reason": reason}
+            p["choice"] = {"move": move, "date": date, "by": by, "reason": reason, "click": click}
             p.pop("line", None)
             p.pop("skipped", None)
-        remember(group, move)
+        # The click is saved before the drop, so a crash between them cannot leave a drop no click made.
+        save_state(state)
+        remember(group, move, drops)
     return 0
 
 
@@ -1132,7 +1187,7 @@ def backlog_arg(args, command):
 
 
 def cmd_apply(args):
-    """apply --backlog PATH: file every clicked card once, then forget its proposals.
+    """apply --backlog PATH: file every click once, then forget the proposals it chose.
 
     Unclicked proposals stay. Each clicked move's backlog line is saved in the sidecar
     before the backlog is written, and a line already in the backlog is not filed again,
@@ -1140,9 +1195,12 @@ def cmd_apply(args):
     """
     path = backlog_arg(args, "apply")
     with locked_state() as state:
-        # A card files once, from its newest clicked proposal.
-        chosen = [(next(p for p in g if p["choice"]), g) for g in grouped(state["proposals"])
-                  if any(p["choice"] for p in g)]
+        clicks = {}
+        for i, p in enumerate(state["proposals"]):
+            if p["choice"]:
+                clicks.setdefault(click_of(p, i), []).append(p)
+        # A click files once, from the newest proposal it chose.
+        chosen = [(sorted(group, key=lambda p: p.get("proposed_on") or "")[-1], group) for group in clicks.values()]
         for proposal, _ in chosen:
             if proposal["choice"]["move"] != "drop":
                 proposal.setdefault("line", backlog_line(proposal))

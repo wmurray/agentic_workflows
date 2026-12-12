@@ -158,12 +158,13 @@ then by-items by date. Undated items, and the whole Step-by-step order, keep the
 }
 ```
 
-`choice` is null until someone clicks, then `{move, date, by, reason}`. A new `propose`
-replaces an item's unclicked proposals: those with its id, its text (ignoring case,
-spacing, the estimate and any due or by date), or the same work in other words (see
-[Same work in other words](#same-work-in-other-words)), since a list written on a new day
-can give the same item a new id and new words. The new proposal keeps their days in
-`earlier`. A clicked proposal is never replaced.
+`choice` is null until someone clicks, then `{move, date, by, reason, click}`, where
+`click` names the click so `apply` files it once. A new `propose` replaces an item's
+unclicked proposals with the same text (ignoring case, spacing, the estimate and any due
+or by date) and keeps their days in `earlier`. An id alone replaces nothing, since a list
+written on another day can give other work the same id. Other proposals stay, and `show`
+puts those for the same work on one card (see
+[Same work in other words](#same-work-in-other-words)). A clicked proposal is never replaced.
 
 A tick's `source` is `hand` for a tick from a display and `run` for one made with
 `TODO_RUN` set, by an unattended run. A run's tick never replaces a hand tick. `show` gives
@@ -195,7 +196,7 @@ tags, as a row's does.
    When it wrote one, that list planned the kept items again, so its report replaces the
    kept one. `archive` deletes folders
    dated more than 13 days ago. Then `/daily --unattended` runs `apply`, which files each
-   clicked move and drops those proposals. Unclicked proposals stay and show again. Then
+   click once and drops the proposals that click chose. Unclicked proposals stay and show again. Then
    it runs `promote`, which removes the Scheduled items dated today or earlier, sets the
    `(last:)` date of each Recurring item due today, and prints those items as JSON for the
    plan. It then writes the new list.
@@ -242,19 +243,23 @@ out the links (labels too), the estimate, any due or by date and the filler word
 `the a an of on to for and in with is at by`. Overlap is the words both share over the
 words either has. Two items are the same work when they:
 
-- share 2 or more link targets (`SAME_LINKS`), or
-- share 1 and overlap by 0.5 or more (`LINKED_OVERLAP`), or
-- have no links at all and overlap by 0.7 or more (`UNLINKED_OVERLAP`).
+- share a link target and overlap by 0.5 or more (`LINKED_OVERLAP`), however many links
+  they share, since an epic or a spec can head many different PRs, or
+- have no links at all, have words, and overlap by 0.7 or more (`UNLINKED_OVERLAP`).
 
-An item with a link and one without are never the same work. The three constants sit
-together in `todo.py`.
+A link target is compared with its scheme and host lowercased and without a `#fragment` or
+a trailing slash, and a link with an empty target is no link. An item with a link and one
+without are never the same work. The two constants sit together in `todo.py`.
 
-`show` gives the proposals for the same work, or with the same id, as one card: the
-newest proposal, with `also_proposed`, the other days the work was proposed, oldest first.
-A card carries the choice made on any of its proposals. `choose` on a card sets the choice
-on every proposal in it, and `apply` files the card once, in its newest clicked wording,
-then drops every proposal in it. Grouping deletes nothing: the sidecar keeps every proposal
-until `apply` files its card. `wipe` counts only proposals made on the list's own day, so a
+`show` gives proposals with the same text or for the same work as one card: the newest
+proposal, with `also_proposed`, the other days the work was proposed, oldest first. Two
+proposals stay on separate cards when they carry different clicks, when one list proposed
+both, as they are different items on it, or when they share an id but not the work. A
+proposal made after a click never joins that click's card, so it shows unclicked. A card's
+`id` is its newest proposal's id, with a 4-character digest added when two cards would
+share it, and `choose` takes that id. `choose` sets one click on every proposal on the card.
+`apply` files each click once, in the newest wording it chose, then drops only the
+proposals that click chose. Grouping decides what shows, never what is deleted. `wipe` counts only proposals made on the list's own day, so a
 proposal from another day for the same work does not let it drop an item.
 
 A click on `drop` also writes the work to `dropped.json`, one entry per wording on the
@@ -266,7 +271,10 @@ both before it plans, leaves out each item that matches, and names it in the not
 `skipped: dropped on <day>`. `write` reads no drops, so a list written by hand keeps a
 dropped item. The matching has a limit: it sees links and words, not what happened since,
 so an item that still matches stays dropped for the 14 days even after its PR gets a new
-push. A `dropped.json` that is not a list of drops is refused, as a bad sidecar is.
+push. A `dropped.json` that is not a list of drops is refused in one line, as a bad sidecar is,
+and so is every click while it is there: each drop needs `text`, `links` and `words` as
+strings, and `day` and `expires` as YYYY-MM-DD with `expires` at most 14 days after `day`.
+`choose` saves the click before it writes the drop.
 
 ## Moves
 
