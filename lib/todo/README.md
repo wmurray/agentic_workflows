@@ -16,6 +16,9 @@ todo.py archive                # move an earlier day's list and sidecar to archi
 todo.py apply --backlog PATH   # file every clicked move into the backlog
 todo.py promote --backlog PATH # pull due Scheduled items, spawn due Recurring ones (JSON)
 todo.py note-put SRC DEST      # replace a daily note atomically, never losing a line
+todo.py dropped                # the work dropped in the last 14 days (JSON)
+todo.py match TEXT...          # the day each item's work was dropped, or null (JSON)
+todo.py match --file PATH      # the same for each item line of a file, such as a draft list
 
 run-unattended.sh daily|eod    # run /daily or /eod headless, for a schedule
 serve.py [--port N]            # the list as a page on 127.0.0.1
@@ -28,7 +31,7 @@ Every command exits 0 on success. A refusal prints one line starting `todo:` and
 
 ## Files
 
-Two files under `$TODO_DIR` (default `~/.local/state/todo`) are the interface, and `archive/`
+Three files under `$TODO_DIR` (default `~/.local/state/todo`) are the interface, and `archive/`
 keeps earlier days' copies. They are local: never commit or sync them. They describe your
 work, so only your user can read them: `todo.py` and the runner make the folder 0700 and new files
 0600, whatever the umask. A file they replace keeps its mode, and a new note in the vault
@@ -47,10 +50,11 @@ one line after each success. Both say how to move it:
 | `today.md` | `write` | the list; moved to `archive/<day>/` by `wipe` and `archive` |
 | `today.state.json` | every other command | ticks and proposed moves, keyed by item id |
 | `archive/<day>/` | `wipe`, `archive` | an earlier day's `today.md` and sidecar, kept 14 days |
+| `dropped.json` | `choose` | the work dropped in the last 14 days, for `/daily` to leave out |
 
-`todo.py` is the only writer. Writes go through a temp file and a rename, and every sidecar
-write holds an exclusive lock on `today.state.json.lock`, so a click during a rewrite is not
-lost. A sidecar that is not one `todo.py` wrote, such as an empty file, is refused in one
+`todo.py` is the only writer. Writes go through a temp file and a rename, and every write of
+the sidecar or `dropped.json` holds an exclusive lock on `today.state.json.lock`, so a click
+during a rewrite is not lost. A sidecar that is not one `todo.py` wrote, such as an empty file, is refused in one
 line by every command; move it aside and the next write starts a new one.
 
 ### `today.md`
@@ -147,16 +151,22 @@ then by-items by date. Undated items, and the whole Step-by-step order, keep the
       "by": null,
       "reason": null,
       "proposed_on": "2026-12-10",
+      "earlier": ["2026-12-09"],
       "choice": null
     }
   ]
 }
 ```
 
-`choice` is null until someone clicks, then `{move, date, by, reason}`. A new `propose`
-replaces an item's old proposal, found by its id or by its text, which ignores case,
-spacing, the estimate and any due or by date, since a list written on a new day can give the
-same item a new id.
+`choice` is null until someone clicks, then `{move, date, by, reason, click}`, where
+`click` names the click so `apply` files it once. A new `propose` replaces an item's
+unclicked proposals with the same text (ignoring case, spacing, the estimate and any due
+or by date) and keeps their days in `earlier`. An id alone replaces nothing, since a list
+written on another day can give other work the same id. Other proposals stay, and `show`
+puts those for the same work on one card (see
+[Same work in other words](#same-work-in-other-words)). A clicked proposal is never replaced:
+a new proposal with its text takes its `click` instead, along with any backlog line an
+interrupted `apply` saved for it.
 
 A tick's `source` is `hand` for a tick from a display and `run` for one made with
 `TODO_RUN` set, by an unattended run. A run's tick never replaces a hand tick. `show` gives
@@ -188,7 +198,7 @@ tags, as a row's does.
    When it wrote one, that list planned the kept items again, so its report replaces the
    kept one. `archive` deletes folders
    dated more than 13 days ago. Then `/daily --unattended` runs `apply`, which files each
-   clicked move and drops those proposals. Unclicked proposals stay and show again. Then
+   click once and drops the proposals that click chose. Unclicked proposals stay and show again. Then
    it runs `promote`, which removes the Scheduled items dated today or earlier, sets the
    `(last:)` date of each Recurring item due today, and prints those items as JSON for the
    plan. It then writes the new list.
@@ -209,7 +219,8 @@ tags, as a row's does.
 Nothing is filed until someone clicks. `apply` saves each clicked move's backlog line in
 the sidecar first, then writes the backlog whole or not at all, then drops the filed
 proposals. A line already in the backlog is not filed again, so an `apply` run again after
-a failure at any step files each move once. A line with text Obsidian would act on (see
+a failure at any step files each move once, and two clicks that make one line file it
+once. A line with text Obsidian would act on (see
 [What note-put refuses and why](#what-note-put-refuses-and-why)) is not filed: `apply`
 prints it as `skipped` and the move goes back to unclicked, so it shows again, with why,
 until the next click. A line counts as inside an HTML block, such as a comment or `<pre>`,
@@ -224,6 +235,54 @@ writes a list, so a `promote` after a failed run, the same day or a later one, p
 items again. A list dates them to its own day, so a later run that day, which writes that
 list again, gets them too. The runner gives each run a `TODO_RUN_ID`; without one, a list
 written the day of the `promote` plans what it pulled.
+
+## Same work in other words
+
+`/daily` and `/eod` word an item afresh each day, so the same work can be proposed as
+"Fix the failing CI on draft #52" one day and "Fix CI on draft #52" the next. `todo.py`
+compares two items by their link targets, the `(url)` of each markdown link, and their
+other words: lowercased, split on spaces with punctuation trimmed from each end, leaving
+out the links (labels too), the estimate, any due or by date and the filler words
+`the a an of on to for and in with is at by`. Overlap is the words both share over the
+words either has. Two items are the same work when they:
+
+- share a link target and overlap by 0.5 or more (`LINKED_OVERLAP`), however many links
+  they share, since an epic or a spec can head many different PRs, or
+- have no links at all, have words, and overlap by 0.7 or more (`UNLINKED_OVERLAP`).
+
+A link target is compared with its scheme and host lowercased and without a `#fragment` or
+a trailing slash, and a link with an empty target is no link. An item with a link and one
+without are never the same work. The two constants sit together in `todo.py`.
+
+`show` gives proposals with the same text or for the same work as one card: the newest
+proposal, with `also_proposed`, the other days the work was proposed, oldest first. Two
+proposals stay on separate cards when they carry different clicks, when one list proposed
+both, as they are different items on it, or when they share an id but not the work. A
+proposal made after a click with the text of one the click chose takes that click, so it
+joins the card and `apply` files the card once. One in other words never joins a clicked
+card, so it shows unclicked. A card's `id` is its newest proposal's id, with a 4-character
+digest of that proposal's day and text added when two cards would share it, longer when
+two digests would match. A click changes neither, so a card keeps its id when clicked, and
+`choose` takes that id. `choose` sets one click on every proposal on the card.
+`apply` files each click once, in the newest wording it chose, then drops only the
+proposals that click chose. Grouping decides what shows, never what is deleted. `wipe` counts only proposals made on the list's own day, so a
+proposal from another day for the same work does not let it drop an item.
+
+A click on `drop` also writes the work to `dropped.json`, one entry per wording on the
+card: `{text, links, words, day, expires}`, where `expires` is 14 days (`DROP_DAYS`) after
+the click. A drop counts while today is before `expires`, and another click on the card
+forgets it. `dropped` prints the drops still counted. `match` prints, for each item, the
+`dropped_on` day of a counted drop of the same work, or null. `/daily --unattended` runs
+both before it plans, leaves out each item that matches, and names it in the note as
+`skipped: dropped on <day>`. It does not check what `promote` pulled from the backlog: a
+click or the user put that there, so a drop never skips it. `write` reads no drops, so a
+list written by hand keeps a dropped item. The matching has a limit: it sees links and words, not what happened since,
+so an item that still matches stays dropped for the 14 days even after its PR gets a new
+push. A `dropped.json` that is not a list of drops is refused in one line, as a bad sidecar is,
+and so is every click while it is there: each drop needs `text` as a string, `links`
+and `words` as lists of strings, and `day` and `expires` as YYYY-MM-DD with `expires` at
+most 14 days after `day`.
+`choose` saves the click before it writes the drop.
 
 ## Moves
 
@@ -366,10 +425,11 @@ it to the vault, so a run with a temp vault cannot reach a real one.
 
 The runner also sets four tighter fences, since a run follows text it reads. `TODO_RUN` is
 the mode: the run may use only that mode's subcommands (daily: `write`, `note-put`,
-`apply` and `promote`; eod: `show`, `tick`, `note-put`, `propose` and `wipe`), and never `--undo` or
-`--force`. `TODO_SCRATCH` is the scratch folder: `write`, `propose` and `note-put` read a
-draft only from a file inside it, never stdin. `TODO_NOTE` is today's note, the only file
-`note-put` writes. `TODO_BACKLOG` is the backlog, the only file `apply` and `promote`
+`apply`, `promote`, `dropped` and `match`; eod: `show`, `tick`, `note-put`, `propose` and
+`wipe`), and never `--undo` or `--force`. `TODO_SCRATCH` is the scratch folder: `write`,
+`propose` and `note-put` read a draft only from a file inside it, never stdin, and `match`
+takes items only from such a file, so a title from the review queue never sits in a shell
+command. `TODO_NOTE` is today's note, the only file `note-put` writes. `TODO_BACKLOG` is the backlog, the only file `apply` and `promote`
 write; neither replaces a symlink. So a run
 cannot click its own proposals, copy a file from elsewhere into the vault, or write over
 another note.
@@ -390,8 +450,8 @@ without asking, and loads no user settings and no MCP servers. Its allow list is
   (`$TODO_DIR/run/<mode>`, also the working directory); daily also reads the backlog file
 - Write and Edit in the scratch folder; no rule edits the backlog, which only `apply` and
   `promote` change
-- Bash for the mode's `todo.py` subcommands (daily: `write`, `note-put`, `apply` and
-  `promote`; eod:
+- Bash for the mode's `todo.py` subcommands (daily: `write`, `note-put`, `apply`,
+  `promote`, `dropped` and `match --file`; eod:
   `show`, `tick`, `note-put`, `propose` and `wipe`), the exact gather command line, and
   `vault-sync.sh pull`; `push` only for eod with `EOD_UNATTENDED_PUSH=1`
 

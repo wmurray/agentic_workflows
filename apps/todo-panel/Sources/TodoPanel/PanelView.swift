@@ -270,7 +270,8 @@ private struct MoveCard: View {
     }
 
     private var why: Text {
-        let proposed = Text("Proposed: \(proposal.label)")
+        let also = proposal.alsoProposed.isEmpty ? "" : " · Also proposed \(proposal.alsoProposed.joined(separator: ", "))"
+        let proposed = Text("Proposed: \(proposal.label)\(also)")
         if let skipped = proposal.skipped { return Text("\(proposed) · Not filed: \(skipped)") }
         guard let chosen = proposal.choice else { return proposed }
         return Text("\(proposed) · Chosen: \(Text(chosen.label).bold())")

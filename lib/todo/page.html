@@ -283,6 +283,7 @@ function card(proposal) {
   return h("div", { class: "card" },
     h("div", { class: "what" }, itemText(proposal.text).body),
     h("div", { class: "why" }, "Proposed: ", proposal.label,
+      (proposal.also_proposed || []).length > 0 && [" · Also proposed ", proposal.also_proposed.join(", ")],
       chosen && [" · Chosen: ", h("b", {}, chosen.label)],
       proposal.skipped && [" · Not filed: ", proposal.skipped]),
     h("div", { class: "buttons" }, buttons),
