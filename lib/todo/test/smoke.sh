@@ -222,6 +222,65 @@ fresh; draft "$(printf '%s\n' '## Meetings' "- 9:30 AM Offsite (~$(printf '9%.0s
 says "a meeting too long for a float ends at midnight" yes '^09:30-24:00$'  view 'sec("Meetings").items[0] | "\(.time)-\(.ends)"'
 export TODO_DIR="$outer"
 
+echo "meetings: attended unless you mark one missed"
+outer="$TODO_DIR"; export TODO_DIR="$WORK/attend"
+draft "$(printf '%s\n' '## Priorities' '- Ship the release notes draft (~30m)' '## Meetings' '- 9:30 AM Standup (~15m)' '- 2:00 PM Planning (~1h)')" >/dev/null
+says "a meeting nobody marked is attended"     yes '^attended attended$'  view '[sec("Meetings").items[].status] | join(" ")'
+todo meeting 9-30-am-standup missed
+says "meeting ID missed marks that meeting only" yes '^9-30-am-standup=missed 2-00-pm-planning=attended$'  view '[sec("Meetings").items[] | "\(.id)=\(.status)"] | join(" ")'
+says "  ... and show leaves the mark in place"   yes '^missed$'  sj '.marks["9-30-am-standup"].status'
+says "a mark is bound to the meeting's text, as a tick is" yes '^true$'  sj '.marks["9-30-am-standup"].hash | length == 12'
+says "a non-meeting item takes no mark"        yes '^todo: no meeting "ship-the-release-notes-draft" on the list$'  todo meeting ship-the-release-notes-draft missed
+says "  ... and neither does an id not on the list" yes '^todo: no meeting "ghost" on the list$'  todo meeting ghost missed
+says "a mark is missed or attended, nothing else" yes '^todo: usage: meeting ID missed\|attended$'  todo meeting 2-00-pm-planning skipped
+for run in eod daily; do
+  says "an unattended $run run may not mark a meeting" yes "^todo: an unattended $run run may not use meeting\$"  env TODO_RUN=$run python3 "$TODO_PY" meeting 2-00-pm-planning missed
+  says "  ... nor clear a mark"                  yes "^todo: an unattended $run run may not use meeting\$"  env TODO_RUN=$run python3 "$TODO_PY" meeting 9-30-am-standup attended
+done
+says "  ... so the marks are as you left them"  yes '^missed attended$'  view '[sec("Meetings").items[].status] | join(" ")'
+todo meeting 9-30-am-standup attended
+says "meeting ID attended clears the mark"     yes '^attended attended$'  view '[sec("Meetings").items[].status] | join(" ")'
+says "  ... and stores nothing for it"         yes '^\{\}$'  sj '.marks'
+todo meeting 2-00-pm-planning missed
+draft "$(printf '%s\n' '## Priorities' '- Ship the release notes draft (~30m)' '## Meetings' '- 9:30 AM Standup (~15m)' '- 2:00 PM Planning (~1h)')" >/dev/null
+says "a rewrite the same day keeps the mark of a meeting whose text has not changed" yes '^attended missed$'  view '[sec("Meetings").items[].status] | join(" ")'
+draft "$(printf '%s\n' '## Priorities' '- Ship the release notes draft (~30m)' '## Meetings' '- 9:30 AM Standup (~15m)' '- 2:00 PM Planning and demo (~1h) <!-- id:2-00-pm-planning -->')" >/dev/null
+says "a reworded meeting loses its mark, as a reworded item loses its tick" yes '^attended attended$'  view '[sec("Meetings").items[].status] | join(" ")'
+says "  ... and write drops the mark"           yes '^\{\}$'  sj '.marks'
+todo meeting 9-30-am-standup missed
+printf '%s\n' '## Meetings' '- 9:30 AM Standup (~15m)' | TODO_TODAY=2026-12-08 todo write >/dev/null
+says "a list written on a new day starts with every meeting attended" yes '^attended$'  sh -c 'TODO_TODAY=2026-12-08 python3 "$0" show | jq -r "[.sections[] | select(.name == \"Meetings\") | .items[].status] | join(\" \")"' "$TODO_PY"
+fresh
+draft "$(printf '%s\n' '## Priorities' '- Ship the release notes draft (~30m)' '## Meetings' '- 9:30 AM Standup (~15m)' '- 2:00 PM Planning (~1h)')" >/dev/null
+todo meeting 9-30-am-standup missed
+says "a missed meeting changes no count"       yes '^0 0 1$'  view '"\(.done) \(.confirmed) \(.total)"'
+says "  ... still takes no move"                yes '^exit=1 todo: no unticked item "9-30-am-standup" outside the Radar and Meetings$'  propose '[{"id":"ship-the-release-notes-draft","move":"drop"},{"id":"9-30-am-standup","move":"drop"}]'
+says "  ... and needs none"                     yes '^exit=0 $'  propose '[{"id":"ship-the-release-notes-draft","move":"drop"}]'
+says "  ... so the proposals are the list's items only" yes '^ship-the-release-notes-draft$'  view '[.proposals[].id] | join(" ")'
+says "wipe does not wait on a missed meeting"   yes '^exit=0$'  sh -c 'python3 "$0" wipe; echo "exit=$?"' "$TODO_PY"
+says "  ... carries its mark into the archive with the list" yes '^missed$'  jq -r '.marks["9-30-am-standup"].status' "$TODO_DIR/archive/2026-12-07/today.state.json"
+says "  ... and leaves no mark behind"          yes '^\{\}$'  sj '.marks'
+fresh
+draft "$(printf '%s\n' '## Meetings' '- 9:30 AM Standup (~15m)')" >/dev/null
+todo meeting 9-30-am-standup missed
+rm "$TODO_DIR/today.md"
+todo wipe
+says "a wipe with no list clears the marks too" yes '^\{\}$'  sj '.marks'
+fresh
+draft "$(printf '%s\n' '## Priorities' '- Ship the release notes draft (~30m)' '## Meetings' '- 9:30 AM Standup (~15m)')" >/dev/null
+todo meeting 9-30-am-standup missed
+TODO_TODAY=2026-12-08 todo archive >/dev/null
+says "archive carries a day's marks into its folder with the list" yes '^missed$'  jq -r '.marks["9-30-am-standup"].status' "$TODO_DIR/archive/2026-12-07/today.state.json"
+says "  ... and starts the new day with none"   yes '^2026-12-08 \{\}$'  sj '"\(.date) \(.marks)"'
+fresh
+draft "$(printf '%s\n' '## Meetings' '- 9:30 AM Standup (~15m)')" >/dev/null
+jq 'del(.marks)' "$TODO_DIR/today.state.json" >"$WORK/nomarks.json" && mv "$WORK/nomarks.json" "$TODO_DIR/today.state.json"
+says "a sidecar from before marks reads, with every meeting attended" yes '^attended$'  view '[sec("Meetings").items[].status] | join(" ")'
+says "  ... and takes a mark"                    yes '^missed$'  sh -c 'python3 "$0" meeting 9-30-am-standup missed && jq -r ".marks[\"9-30-am-standup\"].status" "$1"' "$TODO_PY" "$TODO_DIR/today.state.json"
+jq '.marks = []' "$TODO_DIR/today.state.json" >"$WORK/badmarks.json" && mv "$WORK/badmarks.json" "$TODO_DIR/today.state.json"
+says "a sidecar whose marks are not an object is refused" yes '^todo: .*/today\.state\.json is not a todo sidecar; move it aside and todo\.py starts a new one$'  todo show
+export TODO_DIR="$outer"
+
 echo "write: a rewrite the same day keeps ticks; a new day starts clean"
 todo write < "$FIX/draft-day.md" >/dev/null
 says "a same-day rewrite keeps the tick"       yes '^1 of 5$'  view '"\(.done) of \(.total)"'
@@ -1580,6 +1639,12 @@ pick() { printf '.proposals[] | select(.id=="%s") | .choice.label' "$1"; }
 says "POST /api/choose records a click"       yes '^200 Tomorrow \(Tue 12-08\)$'  hit "$(pick notes)" POST /api/choose '{"id":"notes","move":"tomorrow"}'
 says "  ... with a next date for warm"       yes '^200 Warm \(next Wed 12-16\)$'  hit "$(pick pr-12)" POST /api/choose '{"id":"pr-12","move":"warm","next":"2026-12-16"}'
 says "  ... and a reason for ice"             yes '^200 Ice: blocked on the vendor$'  hit "$(pick notes)" POST /api/choose '{"id":"notes","move":"ice","reason":"blocked on the vendor"}'
+{ cat "$FIX/draft-day.md"; printf '%s\n' '## Meetings' '- 9:30 AM Standup (~15m)'; } | sv todo write >/dev/null
+standup='.sections[] | select(.name == "Meetings") | .items[0].status'
+says "POST /api/meeting marks a meeting missed and answers with the new view" yes '^200 missed$'  hit "$standup" POST /api/meeting '{"id":"9-30-am-standup","status":"missed"}'
+says "  ... and attended clears the mark"     yes '^200 attended$'  hit "$standup" POST /api/meeting '{"id":"9-30-am-standup","status":"attended"}'
+says "  ... a non-meeting is a 409 with todo.py's line" yes '^409 no meeting "pr-12" on the list$'  hit '.error' POST /api/meeting '{"id":"pr-12","status":"missed"}'
+says "  ... and a body with no status is a 400" yes '^400 send a JSON object with a string "id" and "status"$'  hit '.error' POST /api/meeting '{"id":"9-30-am-standup"}'
 
 echo "serve: only this machine's own page may write"
 # A cross-site form or a fetch with no preflight can only send a simple content type.

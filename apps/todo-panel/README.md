@@ -47,7 +47,8 @@ The panel shows what the page from `serve.py` shows: the list's day, "N of M don
 section that has items, and the proposed moves with a button per offer. A checkbox runs
 `todo.py tick` and a move button runs `todo.py choose`. A Warm or Ice that was not the
 proposed move asks for a date or a reason first. A meeting has no checkbox, and dims
-once it ends. A refusal from `todo.py` shows as its line
+once it ends. Pointing at it shows a Missed button, which runs `todo.py meeting`; a missed
+meeting reads struck through, with a "Missed" chip and an Undo. A refusal from `todo.py` shows as its line
 at the top of the panel.
 
 The menu-bar item shows what is left, like "7 left". A click shows or hides the panel. A

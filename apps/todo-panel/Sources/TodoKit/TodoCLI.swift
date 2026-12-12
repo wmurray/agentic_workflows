@@ -26,6 +26,10 @@ public struct TodoCLI: Sendable {
         _ = try await run(["tick", id] + (undo ? ["--undo"] : []))
     }
 
+    public func meeting(_ id: String, missed: Bool) async throws {
+        _ = try await run(["meeting", id, missed ? "missed" : "attended"])
+    }
+
     public func choose(_ id: String, move: String, next: String? = nil, reason: String? = nil) async throws {
         let flags = [("--next", next), ("--reason", reason)].flatMap { flag, value in value.map { [flag, $0] } ?? [] }
         _ = try await run(["choose", id, move] + flags)

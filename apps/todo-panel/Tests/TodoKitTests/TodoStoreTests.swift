@@ -57,6 +57,22 @@ final class TodoStoreTests: XCTestCase {
         XCTAssertEqual(store.view.map { "\($0.done) \($0.confirmed) \($0.badge)" }, "1 1 4 left")
     }
 
+    func testMarkingAMeetingMissedChangesNoCount() async throws {
+        try fixture.todo("write", input: "## Priorities\n- Ship it (~1h)\n## Meetings\n- 9:30 AM Standup (~15m)\n")
+        await store.refresh()
+        let standup = { self.store.view?.sections.first { $0.name == "Meetings" }?.items.first }
+        let counts = { self.store.view.map { "\($0.done) of \($0.total), \($0.badge)" } }
+        XCTAssertEqual(standup()?.missed, false)
+        XCTAssertEqual(counts(), "0 of 1, 1 left")
+        await store.mark(try XCTUnwrap(standup()), missed: true)
+        XCTAssertEqual(standup()?.missed, true)
+        XCTAssertEqual(counts(), "0 of 1, 1 left")
+        XCTAssertEqual(store.view?.proposals.map(\.id) ?? [], [])
+        await store.mark(try XCTUnwrap(standup()), missed: false)
+        XCTAssertEqual(standup()?.missed, false)
+        XCTAssertNil(store.actionError)
+    }
+
     func testARefusalStaysUntilDismissedOrALaterActionWorks() async throws {
         try fixture.writeDay()
         await store.refresh()

@@ -5,7 +5,7 @@ Two files under $TODO_DIR (default ~/.local/state/todo) are the interface. Any d
 them, and only this script writes them:
 
   today.md            the list, rewritten by `write`
-  today.state.json    ticks and proposed moves, keyed by item id
+  today.state.json    ticks, missed meetings and proposed moves, keyed by item id
 
 `archive` keeps an earlier day's pair under archive/<day>/ for 14 days. `choose` also keeps
 dropped.json, the work dropped in the last 14 days, for /daily to leave out.
@@ -143,7 +143,7 @@ def state_path():
 
 
 def empty_state(date):
-    return {"version": 1, "date": date.isoformat(), "ticks": {}, "proposals": []}
+    return {"version": 1, "date": date.isoformat(), "ticks": {}, "marks": {}, "proposals": []}
 
 
 @contextlib.contextmanager
@@ -464,12 +464,15 @@ def cmd_write(args):
             raise Refused("the draft has no items")
         if state["date"] != today().isoformat():
             # A new day that `archive` did not start, as with a list written by hand: the old
-            # ticks go. Proposals nobody clicked stay, so they show again until chosen.
+            # ticks and marks go. Proposals nobody clicked stay, so they show again until chosen.
             state["date"] = today().isoformat()
-            state["ticks"] = {}
+            state["ticks"], state["marks"] = {}, {}
         firsts = first_items(sections)
         state["ticks"] = {i: t for i, t in state["ticks"].items()
                           if i in firsts and tick_of(state, firsts[i])}
+        meetings = {m["id"]: m for m in sections["Meetings"]}
+        state["marks"] = {i: m for i, m in state["marks"].items()
+                          if i in meetings and held(state["marks"], meetings[i])}
         atomic_write(list_path(), render(today(), sections))
         record, run = state.get("promoted"), os.environ.get("TODO_RUN_ID")
         # A list plans what its own run's promote pulled, even one just before midnight.
@@ -507,8 +510,11 @@ def read_state():
     except ValueError:
         state = None
     if not (isinstance(state, dict) and is_date(state.get("date"))
-            and isinstance(state.get("ticks"), dict) and isinstance(state.get("proposals"), list)):
+            and isinstance(state.get("ticks"), dict) and isinstance(state.get("marks", {}), dict)
+            and isinstance(state.get("proposals"), list)):
         raise Refused(f"{state_path()} is not a todo sidecar; move it aside and todo.py starts a new one")
+    # A sidecar from before marks has none: every meeting on it was attended.
+    state.setdefault("marks", {})
     return state
 
 
@@ -527,14 +533,24 @@ def text_hash(item):
     return digest(item["key"], 12)
 
 
-def tick_of(state, item):
-    """The item's tick, when it was made while the item had the text it has now. A pinned id
-    on a new item does not inherit the old item's tick, and a tick with no hash of its text
-    marks nothing."""
-    tick = state["ticks"].get(item["id"])
-    if isinstance(tick, dict) and tick.get("hash") == text_hash(item):
-        return tick
+def held(entries, item):
+    """The tick or mark under the item's id, when it was made while the item had the text it
+    has now. A pinned id on a new item does not inherit the old item's tick or mark, and one
+    with no hash of its text marks nothing."""
+    entry = entries.get(item["id"])
+    if isinstance(entry, dict) and entry.get("hash") == text_hash(item):
+        return entry
     return None
+
+
+def tick_of(state, item):
+    return held(state["ticks"], item)
+
+
+def missed(state, meeting):
+    """Every meeting is attended unless you marked this one, as it reads now, missed."""
+    mark = held(state["marks"], meeting)
+    return mark is not None and mark.get("status") == "missed"
 
 
 def by_hand(tick):
@@ -575,13 +591,13 @@ def hhmm(minutes):
     return f"{minutes // 60:02d}:{minutes % 60:02d}"
 
 
-def meeting_row(item):
-    """A meeting's row: never done, with its start and its end, which is the start plus the
-    estimate and at most midnight."""
+def meeting_row(item, status):
+    """A meeting's row: never done, with its start, its end, which is the start plus the
+    estimate and at most midnight, and whether you attended it."""
     start = start_of(item["text"])
     amount, unit = LENGTH_RE.search(item["text"]).groups()
     length = round(min(float(amount) * (60 if unit == "h" else 1), 24 * 60))
-    return dict(row(item, None), time=hhmm(start), ends=hhmm(min(start + length, 24 * 60)))
+    return dict(row(item, None), time=hhmm(start), ends=hhmm(min(start + length, 24 * 60)), status=status)
 
 
 def ordered(rows, day):
@@ -618,7 +634,8 @@ def view():
     out = []
     for name in SECTIONS:
         if name == "Meetings":
-            rows = sorted((meeting_row(item) for item in sections[name]), key=lambda r: r["time"])
+            rows = sorted((meeting_row(item, "missed" if missed(state, item) else "attended")
+                           for item in sections[name]), key=lambda r: r["time"])
         else:
             rows = [row(item, ticks[item["id"]]) for item in sections[name]]
         if name not in ("Meetings", "Step-by-step order"):
@@ -768,6 +785,23 @@ def cmd_tick(args):
         if not by_hand(tick_of(state, item)):
             source = "run" if os.environ.get("TODO_RUN") else "hand"
             state["ticks"][item_id] = {"at": now(), "hash": text_hash(item), "source": source}
+    return 0
+
+
+def cmd_meeting(args):
+    """meeting ID missed|attended: mark a meeting you missed, or clear the mark. A meeting
+    is attended unless marked, so attended stores nothing."""
+    if len(args) != 2 or args[1] not in ("missed", "attended"):
+        raise Refused("usage: meeting ID missed|attended")
+    item_id = args[0].lower()
+    with locked_state() as state:
+        meeting = next((m for m in read_list()[1]["Meetings"] if m["id"] == item_id), None)
+        if meeting is None:
+            raise Refused(f'no meeting "{item_id}" on the list')
+        if args[1] == "missed":
+            state["marks"][item_id] = {"status": "missed", "at": now(), "hash": text_hash(meeting)}
+        else:
+            state["marks"].pop(item_id, None)
     return 0
 
 
@@ -1023,8 +1057,8 @@ def cmd_choose(args):
 
 
 def cmd_wipe(args):
-    """wipe [--force]: move today.md and its ticks to archive/<the list's day>/ after /eod
-    has read them. Proposals stay.
+    """wipe [--force]: move today.md, its ticks and its marks to archive/<the list's day>/
+    after /eod has read them. Proposals stay.
 
     Refuses while an item outside the Radar and Meetings has neither your tick nor a move proposed for
     this list, since the wipe would lose it. A tick an unattended run made does not count.
@@ -1035,7 +1069,7 @@ def cmd_wipe(args):
     with locked_state() as state:
         list_date, sections = read_list()
         if list_date is None:
-            state["ticks"] = {}
+            state["ticks"], state["marks"] = {}, {}
             return 0
         if args != ["--force"]:
             proposed = {p["id"] for p in state["proposals"] if p.get("proposed_on") == list_date.isoformat()}
@@ -1051,7 +1085,7 @@ def cmd_wipe(args):
         os.makedirs(folder, exist_ok=True)
         atomic_write(os.path.join(folder, "today.state.json"), json.dumps(state, indent=2) + "\n")
         os.replace(list_path(), os.path.join(folder, "today.md"))
-        state["ticks"] = {}
+        state["ticks"], state["marks"] = {}, {}
     return 0
 
 
@@ -1112,7 +1146,7 @@ def cmd_archive(args):
     """archive [--keep]: move an earlier day's list and sidecar to archive/<day>/ before
     /daily writes today's.
 
-    The sidecar starts on today with no ticks and keeps its proposals, so the next apply
+    The sidecar starts on today with no ticks or marks and keeps its proposals, so the next apply
     still files them. Prints whether that day had a list, the items you ticked on it, which
     /eod never read if it did not finish, apart from them the items only an unattended run
     ticked, which are not done until you say so, and the items outside the Radar and
@@ -1146,7 +1180,7 @@ def cmd_archive(args):
                       "unticked": [bare(item) for item_id, item in first_items(sections, skip=("Radar",)).items()
                                    if item_id not in proposed and not tick_of(state, item)]}
             state["date"] = today().isoformat()
-            state["ticks"] = {}
+            state["ticks"], state["marks"] = {}, {}
         if args:
             report = keep_report(report)
     oldest = (today() - datetime.timedelta(days=13)).isoformat()
@@ -1612,6 +1646,7 @@ COMMANDS = {
     "write": cmd_write,
     "show": cmd_show,
     "tick": cmd_tick,
+    "meeting": cmd_meeting,
     "propose": cmd_propose,
     "choose": cmd_choose,
     "wipe": cmd_wipe,

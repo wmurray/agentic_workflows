@@ -47,6 +47,13 @@
   li.item label { flex: 1; min-width: 0; cursor: pointer; overflow-wrap: anywhere; }
   li.item .what { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   li.item.passed { opacity: .45; }
+  li.item .mark {
+    flex: none; background: none; border: 0; padding: 0; color: var(--accent);
+    font: inherit; font-size: 12px; cursor: pointer; opacity: 0;
+  }
+  li.item:hover .mark, li.item .mark:focus-visible, li.item.missed .mark { opacity: 1; }
+  @media (hover: none) { li.item .mark { opacity: 1; } }
+  li.item.missed .words { color: var(--muted); text-decoration: line-through; }
   .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   li.item.done label .words { color: var(--muted); text-decoration: line-through; }
   .chip {
@@ -228,14 +235,21 @@ function passed(item) {
   return view.date < now.date || (view.date === now.date && now.time >= item.ends);
 }
 
+// Every meeting is attended unless marked missed, so the Missed control waits for the pointer.
 function meeting(item) {
   const { body, estimate } = itemText(item.text);
   const over = passed(item);
-  return h("li", { class: over ? "item passed" : "item" },
+  const missed = item.status === "missed";
+  return h("li", { class: ["item", over && "passed", missed && "missed"].filter(Boolean).join(" ") },
     h("span", { class: "what" },
       h("span", { class: "words" }, body),
+      missed && h("span", { class: "chip" }, "Missed"),
       estimate && h("span", { class: "chip" }, `~${estimate}`),
-      over && h("span", { class: "unseen" }, " (over)")));
+      over && h("span", { class: "unseen" }, " (over)")),
+    h("button", {
+      class: "mark", disabled: inFlight, "aria-label": missed ? "Undo missed" : "Mark missed",
+      onclick: () => act("/api/meeting", { id: item.id, status: missed ? "attended" : "missed" }),
+    }, missed ? "Undo" : "Missed"));
 }
 
 function section(sec, index) {

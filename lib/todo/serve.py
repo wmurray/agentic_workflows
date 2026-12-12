@@ -64,8 +64,13 @@ def choose(body):
     todo("choose", body["id"], body["move"], *flags)
 
 
+def meeting(body):
+    todo("meeting", body["id"], body["status"])
+
+
 # path: (the string keys its body needs, the write)
-WRITES = {"/api/tick": (("id",), tick), "/api/choose": (("id", "move"), choose)}
+WRITES = {"/api/tick": (("id",), tick), "/api/choose": (("id", "move"), choose),
+          "/api/meeting": (("id", "status"), meeting)}
 
 
 class Handler(http.server.BaseHTTPRequestHandler):

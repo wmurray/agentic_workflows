@@ -9,6 +9,7 @@ next morning run files only the moves someone clicked.
 todo.py write [DRAFT]          # write today's list from a draft (stdin or a file)
 todo.py show                   # the list, ticks, proposals and today's move buttons as JSON
 todo.py tick ID [--undo]       # record a tick
+todo.py meeting ID missed|attended   # mark a meeting you missed, or clear the mark
 todo.py propose [MOVES]        # /eod's proposed moves for items nobody ticked (JSON, stdin or a file)
 todo.py choose ID MOVE [--next YYYY-MM-DD] [--reason TEXT]   # a click on a proposed move
 todo.py wipe [--force]         # move the list and its ticks to archive/<day>/; proposals stay
@@ -91,6 +92,13 @@ and `archive`'s lists. `wipe` still moves them to the archive with the rest of t
 `show` sorts them by time, gives each its `time` and `ends` as 24-hour `HH:MM`, and gives
 every section a `ticks` flag, false for Meetings.
 
+Every meeting counts as attended. `meeting ID missed` marks the one you skipped, and
+`meeting ID attended` clears the mark. It takes only an item under Meetings. An unattended
+run (`TODO_RUN` set) may not mark or clear one, since only you know whether you went.
+`show` gives each meeting a `status`, `"attended"` or `"missed"`. A mark changes no count
+and no proposal, and `wipe` does not wait on it. `/eod --unattended` writes the day's
+meetings into the note from it, each as attended or missed.
+
 A draft is the same shape without the header, the title or the markers. `write` refuses a
 draft with no items, text before the first section heading, an unknown section, a line
 that is not a list item, an item with no estimate written as `(~15m)` or `(~2h)` at its
@@ -142,6 +150,7 @@ then by-items by date. Undated items, and the whole Step-by-step order, keep the
   "version": 1,
   "date": "2026-12-10",
   "ticks": {"review-pr-123": {"at": "2026-12-10T11:02:40", "hash": "5f0c8e2a9b17", "source": "hand"}},
+  "marks": {"2-00-pm-planning": {"status": "missed", "at": "2026-12-10T15:20:05", "hash": "0d6b41c3e8a2"}},
   "proposals": [
     {
       "id": "tidy-the-docs",
@@ -172,6 +181,11 @@ A tick's `source` is `hand` for a tick from a display and `run` for one made wit
 `TODO_RUN` set, by an unattended run. A run's tick never replaces a hand tick. `show` gives
 each row `done` and `ticked` (`"hand"`, `"run"` or null), and counts both ticks in `done`
 and only hand ticks in `confirmed`.
+
+`marks` holds only missed meetings, since attended is the default and stores nothing. A
+mark carries the same hash of the meeting's text as a tick, so a reworded meeting loses its
+mark. `wipe` and `archive` move the marks to `archive/<day>/` with the list and start the
+next day with none. A sidecar from before marks reads as every meeting attended.
 
 `show` also prints `offers`: the move buttons for the day it runs, each with its label and
 the dates it would file, such as
@@ -339,7 +353,8 @@ open -na "Google Chrome" --args --app=http://127.0.0.1:7341/ --window-size=500,9
 The page shows the list's day, the count of items you ticked, each section that has items,
 and the proposed moves with a button per offer. An item only a run ticked shows with a clear
 box and a "run ticked: confirm" chip, and a click confirms it. A meeting shows with no box,
-and dims once it ends. A button for a Warm or Ice that was not proposed
+and dims once it ends. Pointing at a meeting shows a Missed button; a missed meeting reads
+struck through with a "Missed" chip and an Undo. A button for a Warm or Ice that was not proposed
 asks for what the move needs first: a date or a reason. A click on the proposed Warm or Ice
 reuses its date or reason. The page reloads the list every 5 seconds and when its window
 gains focus.
@@ -350,6 +365,7 @@ gains focus.
 | `GET /api/show` | `todo.py show` |
 | `POST /api/tick` `{"id", "undo"?}` | `todo.py tick`, then answers with the new `show` |
 | `POST /api/choose` `{"id", "move", "next"?, "reason"?}` | `todo.py choose`, then answers with the new `show` |
+| `POST /api/meeting` `{"id", "status"}` | `todo.py meeting`, then answers with the new `show` |
 
 Every read and write runs `todo.py`, so the server holds no state and writes no file
 itself. A refusal from `todo.py` comes back as a 409 whose `error` is its line without the
@@ -373,7 +389,8 @@ only from its own server and lets no other site frame it.
 
 [`apps/todo-panel/`](../../apps/todo-panel/README.md) is a menu-bar app that shows the
 same list in a floating panel, with a "7 left" badge. Like the page, it reads and writes
-only by running `todo.py`. A row's tooltip names the hosts its links go to.
+only by running `todo.py`. A row's tooltip names the hosts its links go to. A meeting row
+shows its Missed button while the pointer is over it, and VoiceOver offers it as an action.
 
 ## Writing daily notes
 

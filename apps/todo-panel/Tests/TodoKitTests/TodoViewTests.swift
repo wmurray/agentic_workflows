@@ -66,6 +66,23 @@ final class TodoViewTests: XCTestCase {
         }
     }
 
+    func testAMeetingRowOffersMissedQuietlyAndUndoOnceMissed() throws {
+        let decode = { (json: String) in try JSONDecoder().decode(TodoView.Item.self, from: Data(json.utf8)) }
+        let attended = try decode(#"{"id": "sync", "text": "Sync", "attrs": {}, "done": false, "status": "attended"}"#)
+        let missed = try decode(#"{"id": "sync", "text": "Sync", "attrs": {}, "done": false, "status": "missed"}"#)
+        let task = try decode(#"{"id": "task", "text": "Ship it", "attrs": {}, "done": false}"#)
+        XCTAssertNil(task.status)
+        XCTAssertFalse(task.missed)
+
+        let normal = MeetingLook(attended, passed: false)
+        XCTAssertEqual(normal, MeetingLook(struck: false, chip: nil, control: "Missed", marksMissed: true, quiet: true, value: ""))
+        XCTAssertEqual(MeetingLook(attended, passed: true).value, "Over")
+
+        let marked = MeetingLook(missed, passed: false)
+        XCTAssertEqual(marked, MeetingLook(struck: true, chip: "Missed", control: "Undo", marksMissed: false, quiet: false, value: "Missed"))
+        XCTAssertEqual(MeetingLook(missed, passed: true).value, "Over, missed")
+    }
+
     func testAPickedDayGoesBackToTodoPyAsYYYYMMDD() {
         XCTAssertEqual(ISODay.string(ISODay.date("2026-12-16")!), "2026-12-16")
         XCTAssertEqual(ISODay.string(ISODay.date("2027-03-01")!.addingTimeInterval(23 * 3600)), "2027-03-01")
