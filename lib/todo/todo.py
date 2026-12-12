@@ -501,9 +501,10 @@ def ordered(rows, day):
 def move_label(m):
     """The words a display shows for a proposed or chosen move."""
     day = lambda key: short(datetime.date.fromisoformat(m[key]))
+    when = lambda: day_label(datetime.date.fromisoformat(m["date"]), today())
     return {
-        "tomorrow": lambda: f"Tomorrow ({day('date')})",
-        "today": lambda: "Today",
+        "tomorrow": when,
+        "today": when,
         "week": lambda: f"This week (by {day('by')})",
         "nextweek": lambda: f"Next week (by {day('by')})",
         "warm": lambda: f"Warm (next {day('date')})",
@@ -632,6 +633,16 @@ def short(day):
     return f"{day:%a %m-%d}"
 
 
+def day_label(date, day):
+    """How a display seen on day names date: Today, Tomorrow (Tue 12-15) for the next
+    calendar day, otherwise the date alone, so a Friday's next working day reads Mon 12-14."""
+    if date == day:
+        return "Today"
+    if date == day + datetime.timedelta(days=1):
+        return f"Tomorrow ({short(date)})"
+    return short(date)
+
+
 def week_span(day, off):
     """The first and last working day of the week that holds day, or None when the whole
     week is off."""
@@ -650,7 +661,7 @@ def offers(day):
     off = days_off()
     nxt = next_working_day(day, off)
     this_week = week_span(day, off)
-    out = [{"move": "tomorrow", "label": f"Tomorrow ({short(nxt)})", "date": nxt.isoformat()}]
+    out = [{"move": "tomorrow", "label": day_label(nxt, day), "date": nxt.isoformat()}]
     if this_week and nxt <= this_week[1]:
         last = this_week[1]
         out.append({"move": "week", "label": f"This week (by {short(last)})", "date": nxt.isoformat(), "by": last.isoformat()})

@@ -148,16 +148,20 @@ echo "offers: the move buttons for the day the panel is viewed"
 # offers <day>: the labels show gives for that day, joined by |
 offers() { TODO_TODAY="$1" todo show | jq -r '[.offers[].label] | join("|")'; }
 says "Monday: tomorrow, or this week by Friday" yes '^Tomorrow \(Tue 12-08\)\|This week \(by Fri 12-11\)\|Warm\|Ice\|Drop$'  offers 2026-12-07
-says "Friday: no this week, but today or next week" yes '^Tomorrow \(Mon 12-14\)\|Today\|Next week \(by Fri 12-18\)\|Warm\|Ice\|Drop$'  offers 2026-12-11
+says "Friday: Monday, today or next week, but no this week" yes '^Mon 12-14\|Today\|Next week \(by Fri 12-18\)\|Warm\|Ice\|Drop$'  offers 2026-12-11
+says "Saturday: Monday or next week"           yes '^Mon 12-14\|Next week \(by Fri 12-18\)\|Warm\|Ice\|Drop$'  offers 2026-12-12
 # off <cmd...>: run with the holiday file below
 off() { TODO_HOLIDAYS="$WORK/holidays.txt" "$@"; }
 printf '%s\n' '# days off' '2026-12-25' '2027-01-01  # new year' >"$WORK/holidays.txt"
-says "Thursday before a Friday holiday: today or next week" yes '^Tomorrow \(Mon 12-28\)\|Today\|Next week \(by Thu 12-31\)\|Warm\|Ice\|Drop$'  off offers 2026-12-24
+says "Thursday before a Friday holiday: Monday, today or next week" yes '^Mon 12-28\|Today\|Next week \(by Thu 12-31\)\|Warm\|Ice\|Drop$'  off offers 2026-12-24
 says "Wednesday: this week is by Friday"           yes '^Tomorrow \(Thu 12-10\)\|This week \(by Fri 12-11\)\|Warm\|Ice\|Drop$'  offers 2026-12-09
 says "Thursday: this week surfaces Friday, by Friday" yes '^2026-12-11 by 2026-12-11$'  sh -c 'TODO_TODAY=2026-12-10 python3 "$0" show | jq -r ".offers[] | select(.move==\"week\") | \"\(.date) by \(.by)\""' "$TODO_PY"
+printf '%s\n' 2026-12-15 >"$WORK/tuesday-off.txt"
+tuesday_off() { TODO_HOLIDAYS="$WORK/tuesday-off.txt" "$@"; }
+says "Monday before a Tuesday holiday: Wednesday, or this week" yes '^Wed 12-16\|This week \(by Fri 12-18\)\|Warm\|Ice\|Drop$'  tuesday_off offers 2026-12-14
 says "Wednesday before a Friday holiday: by Thursday" yes '^Tomorrow \(Thu 12-24\)\|This week \(by Thu 12-24\)\|Warm\|Ice\|Drop$'  off offers 2026-12-23
 mkdir -p "$TODO_DIR"; cp "$WORK/holidays.txt" "$TODO_DIR/holidays.txt"
-says "the holiday file defaults to TODO_DIR/holidays.txt" yes '^Tomorrow \(Mon 12-28\)\|Today'  offers 2026-12-24
+says "the holiday file defaults to TODO_DIR/holidays.txt" yes '^Mon 12-28\|Today'  offers 2026-12-24
 printf '%s\n' '2026-12-25' 'Christmas' >"$TODO_DIR/holidays.txt"
 says "a holiday line that is not a date is refused" yes '^todo: .*/holidays\.txt line 2 is not YYYY-MM-DD: Christmas$'  todo show
 rm "$TODO_DIR/holidays.txt"
@@ -365,21 +369,24 @@ on() { local dir="$1" day="$2"; shift 2; TODO_DIR="$WORK/$dir" TODO_TODAY="$day"
 shown() { on "$1" "$2" python3 "$TODO_PY" show | jq -rc ".proposals[] | select(.id==\"$3\") | $4"; }
 on thu 2026-12-10 todo write "$FIX/draft-day.md" >/dev/null
 printf '%s' '[{"id":"pr-12","move":"tomorrow"},{"id":"notes","move":"week"},{"id":"thread","move":"warm","next":"2026-12-11"},{"id":"bisect","move":"ice","reason":"waits on CI"}]' | on thu 2026-12-10 todo propose
-says "a tomorrow made Thursday reads Monday on Friday" yes '^Tomorrow \(Mon 12-14\)$'  shown thu 2026-12-11 pr-12 .label
+says "a tomorrow made Thursday reads Monday on Friday" yes '^Mon 12-14$'  shown thu 2026-12-11 pr-12 .label
 says "a this week made Thursday is next week on Friday, which has no this week" yes '^nextweek 2026-12-14 Next week \(by Fri 12-18\)$'  shown thu 2026-12-11 notes '"\(.move) \(.date) \(.label)"'
 on fri 2026-12-11 todo write "$FIX/draft-day.md" >/dev/null
 printf '%s' '[{"id":"pr-12","move":"tomorrow"},{"id":"notes","move":"today"},{"id":"thread","move":"nextweek"},{"id":"bisect","move":"drop"}]' | on fri 2026-12-11 todo propose
-says "a tomorrow made Friday reads Monday at the weekend" yes '^Tomorrow \(Mon 12-14\)$'  shown fri 2026-12-13 pr-12 .label
+says "a tomorrow made Friday reads Monday on Saturday" yes '^Mon 12-14$'  shown fri 2026-12-12 pr-12 .label
+says "  ... and tomorrow on Sunday"            yes '^Tomorrow \(Mon 12-14\)$'  shown fri 2026-12-13 pr-12 .label
 says "  ... and Tuesday on Monday" yes '^Tomorrow \(Tue 12-15\)$'  shown fri 2026-12-14 pr-12 .label
-printf '%s\n' 2026-12-15 >"$WORK/tuesday-off.txt"
-tuesday_off() { TODO_HOLIDAYS="$WORK/tuesday-off.txt" "$@"; }
-says "  ... or Wednesday, when Tuesday is a holiday" yes '^Tomorrow \(Wed 12-16\)$'  tuesday_off shown fri 2026-12-14 pr-12 .label
+says "  ... or Wednesday, when Tuesday is a holiday" yes '^Wed 12-16$'  tuesday_off shown fri 2026-12-14 pr-12 .label
 says "a next week made Friday is unchanged at the weekend" yes '^nextweek Next week \(by Fri 12-18\)$'  shown fri 2026-12-13 thread '"\(.move) \(.label)"'
 says "  ... and is this week, by the same Friday, on Monday" yes '^week This week \(by Fri 12-18\)$'  shown fri 2026-12-14 thread '"\(.move) \(.label)"'
 says "a today made Friday is tomorrow on Monday, which has no today" yes '^tomorrow Tomorrow \(Tue 12-15\)$'  shown fri 2026-12-14 notes '"\(.move) \(.label)"'
 says "a warm shows as proposed, however late" yes '^Warm \(next Fri 12-11\)$'  shown thu 2026-12-14 thread .label
 says "  ... and so do ice"                     yes '^Ice: waits on CI$'  shown thu 2026-12-14 bisect .label
 says "  ... and drop"                          yes '^Drop$'  shown fri 2026-12-14 bisect .label
+on fri 2026-12-11 todo choose pr-12 tomorrow >/dev/null
+on fri 2026-12-11 todo choose notes today >/dev/null
+says "a tomorrow clicked Friday reads Monday on Saturday" yes '^Mon 12-14$'  shown fri 2026-12-12 pr-12 .choice.label
+says "a today clicked Friday reads Friday on Saturday" yes '^Fri 12-11$'  shown fri 2026-12-12 notes .choice.label
 on thu 2026-12-11 todo choose pr-12 tomorrow >/dev/null
 cp "$FIX/backlog.md" "$WORK/backlog-thu.md"
 on thu 2026-12-14 todo apply --backlog "$WORK/backlog-thu.md" >/dev/null
