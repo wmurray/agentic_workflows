@@ -164,7 +164,9 @@ unclicked proposals with the same text (ignoring case, spacing, the estimate and
 or by date) and keeps their days in `earlier`. An id alone replaces nothing, since a list
 written on another day can give other work the same id. Other proposals stay, and `show`
 puts those for the same work on one card (see
-[Same work in other words](#same-work-in-other-words)). A clicked proposal is never replaced.
+[Same work in other words](#same-work-in-other-words)). A clicked proposal is never replaced:
+a new proposal with its text takes its `click` instead, along with any backlog line an
+interrupted `apply` saved for it.
 
 A tick's `source` is `hand` for a tick from a display and `run` for one made with
 `TODO_RUN` set, by an unattended run. A run's tick never replaces a hand tick. `show` gives
@@ -217,7 +219,8 @@ tags, as a row's does.
 Nothing is filed until someone clicks. `apply` saves each clicked move's backlog line in
 the sidecar first, then writes the backlog whole or not at all, then drops the filed
 proposals. A line already in the backlog is not filed again, so an `apply` run again after
-a failure at any step files each move once. A line with text Obsidian would act on (see
+a failure at any step files each move once, and two clicks that make one line file it
+once. A line with text Obsidian would act on (see
 [What note-put refuses and why](#what-note-put-refuses-and-why)) is not filed: `apply`
 prints it as `skipped` and the move goes back to unclicked, so it shows again, with why,
 until the next click. A line counts as inside an HTML block, such as a comment or `<pre>`,
@@ -255,9 +258,12 @@ without are never the same work. The two constants sit together in `todo.py`.
 proposal, with `also_proposed`, the other days the work was proposed, oldest first. Two
 proposals stay on separate cards when they carry different clicks, when one list proposed
 both, as they are different items on it, or when they share an id but not the work. A
-proposal made after a click never joins that click's card, so it shows unclicked. A card's
-`id` is its newest proposal's id, with a 4-character digest added when two cards would
-share it, and `choose` takes that id. `choose` sets one click on every proposal on the card.
+proposal made after a click with the text of one the click chose takes that click, so it
+joins the card and `apply` files the card once. One in other words never joins a clicked
+card, so it shows unclicked. A card's `id` is its newest proposal's id, with a 4-character
+digest of that proposal's day and text added when two cards would share it, longer when
+two digests would match. A click changes neither, so a card keeps its id when clicked, and
+`choose` takes that id. `choose` sets one click on every proposal on the card.
 `apply` files each click once, in the newest wording it chose, then drops only the
 proposals that click chose. Grouping decides what shows, never what is deleted. `wipe` counts only proposals made on the list's own day, so a
 proposal from another day for the same work does not let it drop an item.
@@ -268,12 +274,14 @@ the click. A drop counts while today is before `expires`, and another click on t
 forgets it. `dropped` prints the drops still counted. `match` prints, for each item, the
 `dropped_on` day of a counted drop of the same work, or null. `/daily --unattended` runs
 both before it plans, leaves out each item that matches, and names it in the note as
-`skipped: dropped on <day>`. `write` reads no drops, so a list written by hand keeps a
-dropped item. The matching has a limit: it sees links and words, not what happened since,
+`skipped: dropped on <day>`. It does not check what `promote` pulled from the backlog: a
+click or the user put that there, so a drop never skips it. `write` reads no drops, so a
+list written by hand keeps a dropped item. The matching has a limit: it sees links and words, not what happened since,
 so an item that still matches stays dropped for the 14 days even after its PR gets a new
 push. A `dropped.json` that is not a list of drops is refused in one line, as a bad sidecar is,
-and so is every click while it is there: each drop needs `text`, `links` and `words` as
-strings, and `day` and `expires` as YYYY-MM-DD with `expires` at most 14 days after `day`.
+and so is every click while it is there: each drop needs `text` as a string, `links`
+and `words` as lists of strings, and `day` and `expires` as YYYY-MM-DD with `expires` at
+most 14 days after `day`.
 `choose` saves the click before it writes the drop.
 
 ## Moves

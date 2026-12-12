@@ -669,16 +669,19 @@ def grouped(proposals):
 
 def cards(proposals):
     """The groups with the id a click names each by: its newest proposal's id, with a digest
-    of that proposal added when two groups share it."""
+    of that proposal's day and text added when two groups share it, longer when two digests
+    would match. A click changes neither, so it keeps the id a display shows."""
     groups = grouped(proposals)
     shared = collections.Counter(g[0]["id"] for g in groups)
-
-    def card_id(lead):
+    ids = []
+    for lead in (g[0] for g in groups):
         if shared[lead["id"]] == 1:
-            return lead["id"]
-        return lead["id"] + "-" + digest(json.dumps([lead.get("proposed_on"), lead["text"], lead["choice"]], sort_keys=True), 4)
-
-    return [(card_id(g[0]), g) for g in groups]
+            ids.append(lead["id"])
+            continue
+        full = digest(json.dumps([lead.get("proposed_on"), lead["text"]]), 40)
+        longer = (f'{lead["id"]}-{full[:n]}' for n in range(4, 41, 4))
+        ids.append(next((c for c in longer if c not in ids), f'{lead["id"]}-{full}-{len(ids)}'))
+    return list(zip(ids, groups))
 
 
 def card(card_id, group):
@@ -925,8 +928,9 @@ def cmd_propose(args):
 
     Every item outside the Radar and Meetings that you did not tick needs exactly one move,
     including one an unattended run ticked; Radar items already live in the backlog, and
-    meetings take no tick. A new proposal replaces an unchosen one with the same text. Other
-    proposals stay until a click files them, and `show` puts those for the same work on one card.
+    meetings take no tick. A new proposal replaces an unchosen one with the same text, and
+    takes the click of a chosen one with the same text. Other proposals stay until a click
+    files them, and `show` puts those for the same work on one card.
     """
     moves = read_moves(args)
     list_date, sections = read_list()
@@ -944,9 +948,10 @@ def cmd_propose(args):
                 raise Refused(f'no move for "{item_id}"')
         dated = {m["id"]: resolve(m["id"], m["move"], list_date, m.get("next")) for m in moves.values()}
         replaced = {i: [p for p in state["proposals"] if replaces(p, items[i]["text"])] for i in moves}
+        clicked = {i: clicked_with(state["proposals"], items[i]["text"]) for i in moves}
         gone = {id(p) for old in replaced.values() for p in old}
         kept = [p for p in state["proposals"] if id(p) not in gone]
-        state["proposals"] = kept + [{
+        state["proposals"] = kept + [dict({
             "id": m["id"],
             "text": items[m["id"]]["text"],
             "move": m["move"],
@@ -957,7 +962,7 @@ def cmd_propose(args):
             "earlier": sorted({d for p in replaced[m["id"]] for d in [p.get("proposed_on"), *p.get("earlier", [])]}
                               - {list_date.isoformat(), None}),
             "choice": None,
-        } for m in moves.values()]
+        }, **taken(clicked[m["id"]])) for m in moves.values()]
     return 0
 
 
@@ -965,6 +970,21 @@ def replaces(proposal, text):
     """Whether a new proposal for an item replaces an old one: an unchosen one with the same
     text. An id alone can name another item on another day, and a choice is never lost."""
     return not proposal["choice"] and norm(proposal["text"]) == norm(text)
+
+
+def clicked_with(proposals, text):
+    """The newest proposal a click chose with this text, or None. Same text is the same item,
+    so a new proposal for it takes that click and joins its card, and apply files it once."""
+    same = [p for p in proposals if p["choice"] and norm(p["text"]) == norm(text)]
+    return sorted(same, key=lambda p: p.get("proposed_on") or "")[-1] if same else None
+
+
+def taken(proposal):
+    """The fields a new proposal takes from the clicked one it joins: the click, and the
+    backlog line an interrupted apply saved for it."""
+    if proposal is None:
+        return {}
+    return {"choice": dict(proposal["choice"]), **({"line": proposal["line"]} if "line" in proposal else {})}
 
 
 def cmd_choose(args):
@@ -1191,7 +1211,8 @@ def cmd_apply(args):
 
     Unclicked proposals stay. Each clicked move's backlog line is saved in the sidecar
     before the backlog is written, and a line already in the backlog is not filed again,
-    so an apply run again after a failure at any step files each move once.
+    so an apply run again after a failure at any step files each move once, and two clicks
+    that make the same line file it once.
     """
     path = backlog_arg(args, "apply")
     with locked_state() as state:
@@ -1209,6 +1230,8 @@ def cmd_apply(args):
         there = {line.rstrip("\r") for line in lines}
         due = [(p, g) for p, g in chosen if "line" in p and p["line"] not in there]
         for proposal, group in due:
+            if proposal["line"] in there:
+                continue
             placed = list(lines)
             n = file_under(placed, MOVE_SECTION[proposal["choice"]["move"]], proposal["line"])
             reason = active_reason(proposal["line"], n in inert_lines(placed))
@@ -1222,6 +1245,7 @@ def cmd_apply(args):
                     p["skipped"] = skipped
             else:
                 lines = placed
+                there.add(proposal["line"])
         if any(p["choice"] for p, _ in due):
             atomic_write(path, "\n".join(lines), umask_mode())
         filed = [g for p, g in chosen if p["choice"]]
