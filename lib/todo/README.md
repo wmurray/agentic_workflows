@@ -229,13 +229,17 @@ written the day of the `promote` plans what it pulled.
 
 | move | button | backlog section (heading contains) | line written |
 |---|---|---|---|
-| `tomorrow` | Tomorrow (Fri 12-11) | `Scheduled` | `- [ ] [<next working day>] <text>` |
+| `tomorrow` | Tomorrow (Fri 12-11), or Mon 12-14 | `Scheduled` | `- [ ] [<next working day>] <text>` |
 | `week` | This week (by Fri 12-11) | `Scheduled` | `- [ ] [<next working day>] <text> (by: <week's last working day>)` |
 | `today` | Today | `Scheduled` | `- [ ] [<today>] <text>` |
 | `nextweek` | Next week (by Fri 12-18) | `Scheduled` | `- [ ] [<next week's first working day>] <text> (by: <its last working day>)` |
 | `warm` | Warm | `Warm` | `- [ ] <text> (since: <today>) (next: <date>)` |
 | `ice` | Ice | `On ice` | `- [ ] <text> — parked: <reason>` |
 | `drop` | Drop | none | nothing |
+
+The `tomorrow` button says Tomorrow only when the next working day is the next calendar
+day; on a Friday it reads `Mon 12-14`. A proposed or chosen `tomorrow` or `today` is named
+the same way on the day it shows: `Today`, `Tomorrow (Tue 12-15)`, or the date alone.
 
 Working days are Monday to Friday, less the dates in `$TODO_HOLIDAYS` (default
 `$TODO_DIR/holidays.txt`: one `YYYY-MM-DD` per line, `#` starts a comment). With no file,
@@ -250,7 +254,7 @@ that falls after the week's last working day, such as a Saturday, offers `nextwe
 `propose` and `choose` refuse a dated move that the day does not offer. A click works out
 its dates from the day of the click, and `/eod`'s proposals from the list's day. `show`
 gives a dated proposal the dates and label of its move's button on the day it runs, so a
-`tomorrow` proposed on Thursday reads `Tomorrow (Mon 12-14)` on Friday, the date a click on
+`tomorrow` proposed on Thursday reads `Mon 12-14` on Friday, the date a click on
 it files. A move the day does not offer shows as the one in its place: `week` and
 `nextweek` for each other, and `tomorrow` for `today`. `warm`, `ice` and `drop` show as
 proposed. The
