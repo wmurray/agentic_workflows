@@ -280,10 +280,12 @@ the click. A drop counts while today is before `expires`, and another click on t
 forgets it. `dropped` prints the drops still counted. `match` prints, for each item, the
 `dropped_on` day of a counted drop of the same work, or null. `/daily --unattended` runs
 both before it plans, leaves out each item that matches, and names it in the note as
-`skipped: dropped on <day>`. It checks what `promote` pulled from the backlog too, but
-plans it anyway and names it as `planned though dropped on <day>`: `promote` already took
-the line out of the backlog, and the line does not say whether the user scheduled it
-before the drop or after. `write` reads no drops, so a
+`skipped: dropped on <day>`. It checks the Scheduled and held items `promote` pulled from
+the backlog too, but plans them anyway and names each as `planned though dropped on
+<day>`: the user or a click scheduled it, and the backlog does not say whether that was
+before the drop or after. It does not check the Recurring items: each comes back on its
+own schedule, so a drop of one copy says nothing about the next, and a daily one would be
+named every day for the 14 days. `write` reads no drops, so a
 list written by hand keeps a dropped item. The matching has a limit: it sees links and words, not what happened since,
 so an item that still matches stays dropped for the 14 days even after its PR gets a new
 push. A `dropped.json` that is not a list of drops is refused in one line, as a bad sidecar is,

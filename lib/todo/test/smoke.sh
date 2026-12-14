@@ -705,10 +705,12 @@ proposals "$(prop reply-to-the-review-comments "Reply to the review comments on 
 grp todo choose reply-to-the-review-comments nextweek >/dev/null
 add "$(prop reply-to-the-review-comments "Reply to the review comments on [#46]($APP/46) (~15m)" tomorrow 2026-12-10)"
 says "two items with one id show as two cards, each with its own choice" yes '^45:nextweek 46:null$'  grp view '[.proposals[] | "\(.text | capture("#(?<n>[0-9]+)").n):\(.choice.move)"] | join(" ")'
-held="$(grp view '.proposals[] | select(.text | test("#46")) | .id')"
+held45="$(grp view '.proposals[] | select(.text | test("#45")) | .id')"
+held46="$(grp view '.proposals[] | select(.text | test("#46")) | .id')"
 cp "$FIX/backlog.md" "$WORK/backlog-collide.md"
 says "  ... and apply files the clicked one and keeps the other" yes '^1 0 46$'  grp sh -c 'python3 "$0" apply --backlog "$1" >/dev/null; printf "%s %s " "$(grep -c "comments on \[#45\]" "$1")" "$(grep -c "comments on \[#46\]" "$1")"; jq -r "[.proposals[].text | capture(\"#(?<n>[0-9]+)\").n] | join(\" \")" "$TODO_DIR/today.state.json"' "$TODO_PY" "$WORK/backlog-collide.md"
-says "  ... whose card id shortens, but a click on the id a display still holds lands" yes '^reply-to-the-review-comments-[0-9a-f]{4} reply-to-the-review-comments exit=0 tomorrow$'  grp sh -c 'printf "%s %s " "$1" "$(jq -r ".proposals[0].id" "$TODO_DIR/today.state.json")"; python3 "$0" choose "$1" tomorrow; printf "exit=%s " "$?"; jq -r ".proposals[0].choice.move" "$TODO_DIR/today.state.json"' "$TODO_PY" "$held"
+says "  ... whose card id shortens, but a click on the id a display still holds lands" yes '^reply-to-the-review-comments-[0-9a-f]{4} reply-to-the-review-comments exit=0 tomorrow$'  grp sh -c 'printf "%s %s " "$1" "$(jq -r ".proposals[0].id" "$TODO_DIR/today.state.json")"; python3 "$0" choose "$1" tomorrow; printf "exit=%s " "$?"; jq -r ".proposals[0].choice.move" "$TODO_DIR/today.state.json"' "$TODO_PY" "$held46"
+says "  ... and a click on the id of the card apply filed is refused" yes '^todo: no proposed move for "reply-to-the-review-comments-[0-9a-f]{4}" exit=1$'  grp sh -c 'out="$(python3 "$0" choose "$1" tomorrow 2>&1)"; printf "%s exit=%s" "$out" "$?"' "$TODO_PY" "$held45"
 
 # both: #45 is clicked tomorrow and #46 drop, then /eod proposes the two together
 proposals "$(prop review-45 "Review [#45]($API/45) (~20m)" tomorrow 2026-12-10)" "$(prop review-46 "Review [#46]($API/46) (~20m)" drop 2026-12-10)"
@@ -749,8 +751,8 @@ says "  ... and reads the items of a draft from a file" yes '^2026-12-11:Re-revi
 says "  ... but takes no item text as arguments in a run, where titles come from outside" yes '^todo: will not take item text as arguments with TODO_SCRATCH set, give a file inside it$'  grp env TODO_SCRATCH="$WORK" python3 "$TODO_PY" match "Review [#47]($API/47) (~30m)"
 mkdir -p "$WORK/match-scratch"
 says "  ... nor a file outside TODO_SCRATCH"     yes '^todo: will not read outside TODO_SCRATCH: .*/candidates\.md$'  grp env TODO_SCRATCH="$WORK/match-scratch" python3 "$TODO_PY" match --file "$WORK/candidates.md"
-says "/daily checks what promote pulled for drops too" yes '^1$'  grep -cF 'the items `promote` printed included' "$HERE/../../../commands/daily.md"
-says "  ... and plans it anyway, naming the drop in the note, as promote already took it out of the backlog" yes '^1$'  grep -cF '`- planned though dropped on <day>: <item>`' "$HERE/../../../commands/daily.md"
+says "/daily checks the scheduled and held items promote pulled for drops, and plans them anyway with a note" yes '^1$'  grep -cF 'A `scheduled` or `held` item `promote` printed is the exception: plan it anyway and add `- planned though dropped on <day>: <item>`' "$HERE/../../../commands/daily.md"
+says "  ... but not the recurring ones, which come back on their own schedule" yes '^1$'  grep -cF 'leaving out the `recurring` items `promote` printed' "$HERE/../../../commands/daily.md"
 grp todo choose review-the-auth-hardening nextweek
 says "another move on the card forgets the drop" yes '^\[\]$'  grp sh -c 'python3 "$0" dropped | jq -c .' "$TODO_PY"
 printf '{}\n' >"$WORK/group/dropped.json"
