@@ -166,6 +166,7 @@ private struct MeetingRow: View {
                 .font(.caption)
                 .opacity(look.quiet && !hovering ? 0 : 1)
                 .disabled(store.busy)
+                .accessibilityHidden(true)
         }
         .opacity(passed ? 0.45 : 1)
         .onHover { hovering = $0 }

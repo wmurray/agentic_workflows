@@ -247,7 +247,7 @@ function meeting(item) {
       estimate && h("span", { class: "chip" }, `~${estimate}`),
       over && h("span", { class: "unseen" }, " (over)")),
     h("button", {
-      class: "mark", disabled: inFlight, "aria-label": missed ? "Undo missed" : "Mark missed",
+      class: "mark", disabled: inFlight, "aria-label": missed ? `Undo missed: ${body}` : `Mark missed: ${body}`,
       onclick: () => act("/api/meeting", { id: item.id, status: missed ? "attended" : "missed" }),
     }, missed ? "Undo" : "Missed"));
 }
