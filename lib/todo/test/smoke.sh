@@ -668,6 +668,30 @@ says "  ... and counts for the wipe, as a move proposed for this list" yes '^wip
 cp "$FIX/backlog.md" "$WORK/backlog-again.md"
 says "  ... and apply files the card once and forgets both proposals" yes '^filed 1 of 1 proposed moves 1 0$'  on again 2026-12-11 sh -c 'printf "%s " "$(python3 "$0" apply --backlog "$1")"; printf "%s %s" "$(grep -c "draft \[#52\]" "$1")" "$(jq ".proposals | length" "$TODO_DIR/today.state.json")"' "$TODO_PY" "$WORK/backlog-again.md"
 
+# oldclick: as again, but the click was saved before clicks were stamped, and Thursday's /eod words the item in other case and estimate
+on oldclick 2026-12-09 todo write "$WORK/again.md" >/dev/null
+printf '%s' '[{"id":"fix-ci-on-draft-52","move":"tomorrow"}]' | on oldclick 2026-12-09 todo propose
+on oldclick 2026-12-09 todo wipe
+printf '## Priorities\n- fix CI on draft [#52](%s/52) (~30m)\n' "$APP" | on oldclick 2026-12-10 todo write >/dev/null
+on oldclick 2026-12-10 todo choose fix-ci-on-draft-52 week >/dev/null
+jq '.proposals[].choice |= del(.click)' "$WORK/oldclick/today.state.json" >"$WORK/oldclick/next.json" && mv "$WORK/oldclick/next.json" "$WORK/oldclick/today.state.json"
+printf '%s' '[{"id":"fix-ci-on-draft-52","move":"tomorrow"}]' | on oldclick 2026-12-10 todo propose
+says "a new proposal that takes a click saved before stamping shares a stamp with it, so they show as one card" yes '^fix-ci-on-draft-52:week:2026-12-09$'  on oldclick 2026-12-10 view '[.proposals[] | "\(.id):\(.choice.move):\(.also_proposed | join(","))"] | join(" ")'
+cp "$FIX/backlog.md" "$WORK/backlog-oldclick.md"
+says "  ... and apply files it once, in the newest wording" yes '^filed 1 of 1 proposed moves 1 1 0$'  on oldclick 2026-12-11 sh -c 'printf "%s " "$(python3 "$0" apply --backlog "$1")"; printf "%s %s %s" "$(grep -c "draft \[#52\]" "$1")" "$(grep -c "^- \[ \] \[2026-12-11\] fix CI on draft \[#52\]" "$1")" "$(jq ".proposals | length" "$TODO_DIR/today.state.json")"' "$TODO_PY" "$WORK/backlog-oldclick.md"
+
+# relist: the #45 reply is clicked, the list is wiped and written again that day without #46, and the reply's id loses its suffix
+printf '## Priorities\n- Reply to the review comments on [#45](%s/45) (~15m)\n- Reply to the review comments on [#46](%s/46) (~15m)\n' "$APP" "$APP" | on relist 2026-12-10 todo write >/dev/null
+on relist 2026-12-10 view '[.sections[0].items[].id] | map({id: ., move: "tomorrow"})' | on relist 2026-12-10 todo propose
+on relist 2026-12-10 todo wipe
+on relist 2026-12-10 todo choose "$(on relist 2026-12-10 view '.proposals[] | select(.text | test("#45")) | .id')" week >/dev/null
+printf '## Priorities\n- Reply to the review comments on [#45](%s/45) (~15m)\n' "$APP" | on relist 2026-12-10 todo write >/dev/null
+printf '%s' '[{"id":"reply-to-the-review-comments","move":"tomorrow"}]' | on relist 2026-12-10 todo propose
+says "proposals that share a click show on one card, even when two lists on one day gave them other ids" yes '^45:week 46:null$'  on relist 2026-12-10 view '[.proposals[] | "\(.text | capture("#(?<n>[0-9]+)").n):\(.choice.move)"] | sort | join(" ")'
+on relist 2026-12-10 todo choose "$(on relist 2026-12-10 view '[.proposals[] | select(.text | test("#45"))][0].id')" warm --next 2026-12-20 >/dev/null
+cp "$FIX/backlog.md" "$WORK/backlog-relist.md"
+says "  ... so a second click on it files the item once" yes '^1$'  on relist 2026-12-11 sh -c 'python3 "$0" apply --backlog "$1" >/dev/null; grep -c "comments on \[#45\]" "$1"' "$TODO_PY" "$WORK/backlog-relist.md"
+
 # twin: a click and an unclicked proposal with its text from the same day, as a sidecar from before same-text proposals joined a click
 proposals "$(prop fix-ci-on-draft-52 "Fix CI on draft [#52]($APP/52) (~20m)" tomorrow 2026-12-10 | jq -c '.choice = {move: "warm", date: "2026-12-14", by: null, reason: null, click: "c1"}')" "$(prop fix-ci-on-draft-52 "Fix CI on draft [#52]($APP/52) (~20m)" tomorrow 2026-12-10)"
 says "two cards with one id, day and text each get an id, the second a longer digest" yes '^fix-ci-on-draft-52-[0-9a-f]{4}:warm fix-ci-on-draft-52-[0-9a-f]{8}:null$'  grp view '[.proposals[] | "\(.id):\(.choice.move)"] | join(" ")'
@@ -681,8 +705,12 @@ proposals "$(prop reply-to-the-review-comments "Reply to the review comments on 
 grp todo choose reply-to-the-review-comments nextweek >/dev/null
 add "$(prop reply-to-the-review-comments "Reply to the review comments on [#46]($APP/46) (~15m)" tomorrow 2026-12-10)"
 says "two items with one id show as two cards, each with its own choice" yes '^45:nextweek 46:null$'  grp view '[.proposals[] | "\(.text | capture("#(?<n>[0-9]+)").n):\(.choice.move)"] | join(" ")'
+held45="$(grp view '.proposals[] | select(.text | test("#45")) | .id')"
+held46="$(grp view '.proposals[] | select(.text | test("#46")) | .id')"
 cp "$FIX/backlog.md" "$WORK/backlog-collide.md"
 says "  ... and apply files the clicked one and keeps the other" yes '^1 0 46$'  grp sh -c 'python3 "$0" apply --backlog "$1" >/dev/null; printf "%s %s " "$(grep -c "comments on \[#45\]" "$1")" "$(grep -c "comments on \[#46\]" "$1")"; jq -r "[.proposals[].text | capture(\"#(?<n>[0-9]+)\").n] | join(\" \")" "$TODO_DIR/today.state.json"' "$TODO_PY" "$WORK/backlog-collide.md"
+says "  ... whose card id shortens, but a click on the id a display still holds lands" yes '^reply-to-the-review-comments-[0-9a-f]{4} reply-to-the-review-comments exit=0 tomorrow$'  grp sh -c 'printf "%s %s " "$1" "$(jq -r ".proposals[0].id" "$TODO_DIR/today.state.json")"; python3 "$0" choose "$1" tomorrow; printf "exit=%s " "$?"; jq -r ".proposals[0].choice.move" "$TODO_DIR/today.state.json"' "$TODO_PY" "$held46"
+says "  ... and a click on the id of the card apply filed is refused" yes '^todo: no proposed move for "reply-to-the-review-comments-[0-9a-f]{4}" exit=1$'  grp sh -c 'out="$(python3 "$0" choose "$1" tomorrow 2>&1)"; printf "%s exit=%s" "$out" "$?"' "$TODO_PY" "$held45"
 
 # both: #45 is clicked tomorrow and #46 drop, then /eod proposes the two together
 proposals "$(prop review-45 "Review [#45]($API/45) (~20m)" tomorrow 2026-12-10)" "$(prop review-46 "Review [#46]($API/46) (~20m)" drop 2026-12-10)"
@@ -723,7 +751,8 @@ says "  ... and reads the items of a draft from a file" yes '^2026-12-11:Re-revi
 says "  ... but takes no item text as arguments in a run, where titles come from outside" yes '^todo: will not take item text as arguments with TODO_SCRATCH set, give a file inside it$'  grp env TODO_SCRATCH="$WORK" python3 "$TODO_PY" match "Review [#47]($API/47) (~30m)"
 mkdir -p "$WORK/match-scratch"
 says "  ... nor a file outside TODO_SCRATCH"     yes '^todo: will not read outside TODO_SCRATCH: .*/candidates\.md$'  grp env TODO_SCRATCH="$WORK/match-scratch" python3 "$TODO_PY" match --file "$WORK/candidates.md"
-says "/daily keeps what promote pulled out of the dropped check, as the backlog scheduled it" yes '^1$'  grep -cF 'leaving out the items `promote` printed' "$HERE/../../../commands/daily.md"
+says "/daily checks the scheduled and held items promote pulled for drops, and plans them anyway with a note" yes '^1$'  grep -cF 'A `scheduled` or `held` item `promote` printed is the exception: plan it anyway and add `- planned though dropped on <day>: <item>`' "$HERE/../../../commands/daily.md"
+says "  ... but not the recurring ones, which come back on their own schedule" yes '^1$'  grep -cF 'leaving out the `recurring` items `promote` printed' "$HERE/../../../commands/daily.md"
 grp todo choose review-the-auth-hardening nextweek
 says "another move on the card forgets the drop" yes '^\[\]$'  grp sh -c 'python3 "$0" dropped | jq -c .' "$TODO_PY"
 printf '{}\n' >"$WORK/group/dropped.json"
