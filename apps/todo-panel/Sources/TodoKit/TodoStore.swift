@@ -42,6 +42,10 @@ public final class TodoStore {
         await act { try await $0.tick(item.id, undo: item.confirmed) }
     }
 
+    public func mark(_ meeting: TodoView.Item, missed: Bool) async {
+        await act { try await $0.meeting(meeting.id, missed: missed) }
+    }
+
     public func choose(_ id: String, move: String, next: String? = nil, reason: String? = nil) async {
         await act { try await $0.choose(id, move: move, next: next, reason: reason) }
     }

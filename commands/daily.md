@@ -31,7 +31,7 @@ The steps change like this:
 Write the list to `<scratch>/list.md`, then run `<todo> write "<scratch>/list.md"`. The to-do panel shows it as checkboxes until `/eod` wipes it. The list has these `##` headings, in this order, and nothing else:
 
 - `## Priorities`: at most 3 items, the ones that matter most today.
-- `## Meetings`: each calendar event today that needs you there, starting with its start time and ending with its length as the estimate, like `- 9:30 AM Standup (~15m)`. A meeting goes here and in no other section. It has no tick box, so it never needs a move.
+- `## Meetings`: each calendar event today that needs you there, starting with its start time and ending with its length as the estimate, like `- 9:30 AM Standup (~15m)`. A meeting goes here and in no other section. It has no tick box, so it never needs a move. The note gets no Meetings line from `/daily`: `/eod --unattended` adds it at the end of the day, once the panel shows which meetings the user missed.
 - `## Needs your hands`: everything only you can do: reviews, decisions, merges.
 - `## Agents can run in parallel`: work an agent could take while you do the rest. Listed only: nothing is started. Production monitoring queries, merges and anything posted to other people stay with you.
 - `## Step-by-step order`: every item of the day except the meetings, in the order to do them, fitted into the time between meetings.

@@ -26,6 +26,25 @@ final class TodoCLITests: XCTestCase {
         XCTAssertEqual(view.total, 0)
     }
 
+    func testAMeetingIsAttendedUntilMarkedMissed() async throws {
+        try fixture.todo("write", input: "## Priorities\n- Ship it (~1h)\n## Meetings\n- 9:30 AM Standup (~15m)\n")
+        let status = { try await self.cli.show().sections.first { $0.name == "Meetings" }?.items.first?.status }
+        let before = try await status()
+        XCTAssertEqual(before, "attended")
+        try await cli.meeting("9-30-am-standup", missed: true)
+        let missed = try await status()
+        XCTAssertEqual(missed, "missed")
+        try await cli.meeting("9-30-am-standup", missed: false)
+        let cleared = try await status()
+        XCTAssertEqual(cleared, "attended")
+        do {
+            try await cli.meeting("ship-it", missed: true)
+            XCTFail("a mark on an item that isn't a meeting went through")
+        } catch let error as TodoError {
+            XCTAssertEqual(error.message, #"no meeting "ship-it" on the list"#)
+        }
+    }
+
     func testTickWritesThroughTodoPy() async throws {
         try fixture.writeDay()
         try await cli.tick("pr-12")

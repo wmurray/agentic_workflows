@@ -130,7 +130,7 @@ private struct SectionView: View {
                 TimelineView(.everyMinute) { context in
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(section.items, id: \.id) { item in
-                            MeetingRow(item: item, passed: store.view?.passed(item, now: context.date) ?? false)
+                            MeetingRow(item: item, passed: store.view?.passed(item, now: context.date) ?? false, store: store)
                         }
                     }
                 }
@@ -139,20 +139,41 @@ private struct SectionView: View {
     }
 }
 
-/// A meeting: no tick box, and dimmed once it has ended.
+/// A meeting: no tick box, dimmed once it has ended, and a Missed control for the one you skipped.
 private struct MeetingRow: View {
     let item: TodoView.Item
     let passed: Bool
+    let store: TodoStore
+    @State private var hovering = false
 
     var body: some View {
         let text = ItemText(item.text)
-        VStack(alignment: .leading, spacing: 3) {
-            Words(text: text, done: false)
-            if let estimate = text.estimate { Chip(text: "~\(estimate)") }
+        let look = MeetingLook(item, passed: passed)
+        let mark = { Task { await store.mark(item, missed: look.marksMissed) } }
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            VStack(alignment: .leading, spacing: 3) {
+                Words(text: text, done: look.struck)
+                if look.chip != nil || text.estimate != nil {
+                    HStack(spacing: 4) {
+                        if let chip = look.chip { Chip(text: chip) }
+                        if let estimate = text.estimate { Chip(text: "~\(estimate)") }
+                    }
+                }
+            }
+            Spacer(minLength: 4)
+            Button(look.control) { _ = mark() }
+                .buttonStyle(.link)
+                .font(.caption)
+                .opacity(look.quiet && !hovering ? 0 : 1)
+                .disabled(store.busy)
+                .accessibilityHidden(true)
         }
         .opacity(passed ? 0.45 : 1)
+        .onHover { hovering = $0 }
         .accessibilityElement(children: .combine)
-        .accessibilityValue(passed ? "Over" : "")
+        .accessibilityValue(look.value)
+        // The control hides until the pointer is over the row, so VoiceOver gets it as an action.
+        .accessibilityAction(named: look.control) { _ = mark() }
     }
 }
 

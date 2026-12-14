@@ -41,6 +41,8 @@ public struct TodoView: Decodable, Equatable, Sendable {
         /// A meeting's start and end, as 24-hour HH:MM on the list's day.
         public var time: String?
         public var ends: String?
+        /// A meeting's "attended" or "missed". Every meeting is attended unless you mark it missed.
+        public var status: String?
     }
 
     public struct Proposal: Decodable, Equatable, Sendable {
@@ -88,6 +90,31 @@ extension TodoView.Item {
     /// Ticked by an unattended run and not yet by you: it shows apart, and a click confirms it.
     public var byRun: Bool { ticked == "run" }
     public var confirmed: Bool { done && !byRun }
+    public var missed: Bool { status == "missed" }
+}
+
+/// How the panel draws a meeting. Every meeting is attended unless you mark it missed, so an
+/// attended one carries only a Missed control that waits for the pointer, and a missed one
+/// reads struck through, with a Missed chip and an Undo.
+public struct MeetingLook: Equatable, Sendable {
+    public var struck: Bool
+    public var chip: String?
+    public var control: String
+    /// The mark a click on the control sends.
+    public var marksMissed: Bool
+    /// The control shows only while the pointer is over the row.
+    public var quiet: Bool
+    /// What VoiceOver says after the meeting's words.
+    public var value: String
+}
+
+extension MeetingLook {
+    public init(_ meeting: TodoView.Item, passed: Bool) {
+        let missed = meeting.missed
+        self.init(struck: missed, chip: missed ? "Missed" : nil, control: missed ? "Undo" : "Missed",
+                  marksMissed: !missed, quiet: !missed,
+                  value: passed ? (missed ? "Over, missed" : "Over") : (missed ? "Missed" : ""))
+    }
 }
 
 extension TodoView {
