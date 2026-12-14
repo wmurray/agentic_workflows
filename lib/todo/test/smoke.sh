@@ -279,6 +279,23 @@ says "a sidecar from before marks reads, with every meeting attended" yes '^atte
 says "  ... and takes a mark"                    yes '^missed$'  sh -c 'python3 "$0" meeting 9-30-am-standup missed && jq -r ".marks[\"9-30-am-standup\"].status" "$1"' "$TODO_PY" "$TODO_DIR/today.state.json"
 jq '.marks = []' "$TODO_DIR/today.state.json" >"$WORK/badmarks.json" && mv "$WORK/badmarks.json" "$TODO_DIR/today.state.json"
 says "a sidecar whose marks are not an object is refused" yes '^todo: .*/today\.state\.json is not a todo sidecar; move it aside and todo\.py starts a new one$'  todo show
+fresh
+draft "$(printf '%s\n' '## Meetings' '- 9:30 AM Sync with the design team (~30m)' '- 9:30 AM Sync with the product team (~30m)')" >/dev/null
+twin="$(todo show | jq -r '.sections[] | select(.name == "Meetings") | .items[1].id')"
+todo meeting "$twin" missed
+says "two meetings that share their first five words keep separate marks" yes '^attended missed$'  view '[sec("Meetings").items[].status] | join(" ")'
+fresh
+draft "$(printf '%s\n' '## Meetings' '- 9:30 AM Standup (~15m)')" >/dev/null
+todo meeting 9-30-am-standup missed
+draft "$(printf '%s\n' '## Meetings' '- 9:30 AM Standup (~30m)')" >/dev/null
+says "a meeting whose estimate alone changed keeps its mark" yes '^missed$'  view '[sec("Meetings").items[].status] | join(" ")'
+fresh
+draft "$(printf '%s\n' '## Meetings' '- 9:30 AM Standup (~15m)')" >/dev/null
+TODO_TODAY=2026-12-08 todo meeting 9-30-am-standup missed
+TODO_TODAY=2026-12-08 todo archive >/dev/null
+says "a mark made on yesterday's list goes to yesterday's folder" yes '^missed$'  jq -r '.marks["9-30-am-standup"].status' "$TODO_DIR/archive/2026-12-07/today.state.json"
+printf '%s\n' '## Meetings' '- 9:30 AM Standup (~15m)' | TODO_TODAY=2026-12-08 todo write >/dev/null
+says "  ... and does not carry over to today's list" yes '^attended$'  sh -c 'TODO_TODAY=2026-12-08 python3 "$0" show | jq -r "[.sections[] | select(.name == \"Meetings\") | .items[].status] | join(\" \")"' "$TODO_PY"
 export TODO_DIR="$outer"
 
 echo "write: a rewrite the same day keeps ticks; a new day starts clean"
