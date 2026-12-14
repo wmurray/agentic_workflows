@@ -644,18 +644,23 @@ def click_of(proposal, index):
 
 def grouped(proposals):
     """The proposals in groups of the same work, newest first in each, and the groups in the
-    order of their newest. A proposal joins the first group holding one with its text or the
-    same work, unless the group holds another click, or another item from its own list."""
+    order of their newest. A proposal joins the first group holding one with its click, its
+    text or the same work, unless the group holds another click, or, unclicked, another item
+    from its own list. Proposals one click chose are filed together, so they always show together."""
     keys = [work_key(p["text"]) for p in proposals]
     texts = [norm(p["text"]) for p in proposals]
     clicks = [click_of(p, i) for i, p in enumerate(proposals)]
 
     def matches(i, j):
+        if clicks[i] and clicks[i] == clicks[j]:
+            return True
         return texts[i] == texts[j] or same_work(keys[i], keys[j])
 
     def apart(i, j):
         a, b = proposals[i], proposals[j]
-        return clicks[i] != clicks[j] or (a.get("proposed_on") == b.get("proposed_on") and a["id"] != b["id"])
+        if clicks[i] != clicks[j]:
+            return True
+        return not clicks[i] and a.get("proposed_on") == b.get("proposed_on") and a["id"] != b["id"]
 
     groups = []
     for i in sorted(range(len(proposals)), key=lambda i: (proposals[i].get("proposed_on") or "", i), reverse=True):
@@ -678,10 +683,32 @@ def cards(proposals):
         if shared[lead["id"]] == 1:
             ids.append(lead["id"])
             continue
-        full = digest(json.dumps([lead.get("proposed_on"), lead["text"]]), 40)
+        full = lead_digest(lead)
         longer = (f'{lead["id"]}-{full[:n]}' for n in range(4, 41, 4))
         ids.append(next((c for c in longer if c not in ids), f'{lead["id"]}-{full}-{len(ids)}'))
     return list(zip(ids, groups))
+
+
+def lead_digest(lead):
+    return digest(json.dumps([lead.get("proposed_on"), lead["text"]]), 40)
+
+
+def find_card(proposals, card_id):
+    """The group a click names by its card id. An id with a digest still finds its card
+    after the card it was told apart from is filed and the id shortens. An id two cards
+    came to share finds neither, as nothing tells which one the click meant."""
+    found = cards(proposals)
+    group = next((g for shown, g in found if shown == card_id), None)
+    if group is not None:
+        return group
+
+    def held(lead):
+        tail = card_id[len(lead["id"]) + 1:]
+        return (card_id.startswith(lead["id"] + "-") and re.fullmatch(r"(?:[0-9a-f]{4}){1,10}", tail)
+                and lead_digest(lead).startswith(tail))
+
+    matches = [g for _, g in found if held(g[0])]
+    return matches[0] if len(matches) == 1 else None
 
 
 def card(card_id, group):
@@ -981,9 +1008,11 @@ def clicked_with(proposals, text):
 
 def taken(proposal):
     """The fields a new proposal takes from the clicked one it joins: the click, and the
-    backlog line an interrupted apply saved for it."""
+    backlog line an interrupted apply saved for it. A click saved before clicks were stamped
+    gets a stamp first, so the two share it."""
     if proposal is None:
         return {}
+    proposal["choice"].setdefault("click", secrets.token_hex(6))
     return {"choice": dict(proposal["choice"]), **({"line": proposal["line"]} if "line" in proposal else {})}
 
 
@@ -1001,7 +1030,7 @@ def cmd_choose(args):
     item_id, move = args[0].lower(), args[1]
     with locked():
         state = read_state()
-        group = next((g for card_id, g in cards(state["proposals"]) if card_id == item_id), None)
+        group = find_card(state["proposals"], item_id)
         if group is None:
             raise Refused(f'no proposed move for "{item_id}"')
         proposal = group[0]

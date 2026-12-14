@@ -254,16 +254,22 @@ A link target is compared with its scheme and host lowercased and without a `#fr
 a trailing slash, and a link with an empty target is no link. An item with a link and one
 without are never the same work. The two constants sit together in `todo.py`.
 
-`show` gives proposals with the same text or for the same work as one card: the newest
-proposal, with `also_proposed`, the other days the work was proposed, oldest first. Two
-proposals stay on separate cards when they carry different clicks, when one list proposed
-both, as they are different items on it, or when they share an id but not the work. A
-proposal made after a click with the text of one the click chose takes that click, so it
-joins the card and `apply` files the card once. One in other words never joins a clicked
-card, so it shows unclicked. A card's `id` is its newest proposal's id, with a 4-character
-digest of that proposal's day and text added when two cards would share it, longer when
-two digests would match. A click changes neither, so a card keeps its id when clicked, and
-`choose` takes that id. `choose` sets one click on every proposal on the card.
+`show` gives proposals with the same text, the same click or for the same work as one
+card: the newest proposal, with `also_proposed`, the other days the work was proposed,
+oldest first. Proposals one click chose always share a card, as `apply` files them once.
+Two proposals stay on separate cards when they carry different clicks, when one list
+proposed both and neither is clicked, as they are different items on it, or when they
+share an id but not the work. A proposal made after a click with the text of one the click
+chose takes that click, so it joins the card and `apply` files the card once. A click saved
+before clicks carried a stamp gets one then, so the two share it. One in other words never
+joins a clicked card, so it shows unclicked. A card's `id` is its newest proposal's id,
+with a 4-character digest of that proposal's day and text added when two cards would share
+it, longer when two digests would match. A click changes neither, so a card keeps its id
+when clicked, and `choose` takes that id. When the other card is filed the id loses its
+digest, but `choose` still takes the longer id a display holds while one card's day and
+text match it. A plain id that a new proposal comes to share is refused, as nothing tells
+which card the click meant; a refused click changes nothing, and the next view shows both
+ids. `choose` sets one click on every proposal on the card.
 `apply` files each click once, in the newest wording it chose, then drops only the
 proposals that click chose. Grouping decides what shows, never what is deleted. `wipe` counts only proposals made on the list's own day, so a
 proposal from another day for the same work does not let it drop an item.
@@ -274,8 +280,10 @@ the click. A drop counts while today is before `expires`, and another click on t
 forgets it. `dropped` prints the drops still counted. `match` prints, for each item, the
 `dropped_on` day of a counted drop of the same work, or null. `/daily --unattended` runs
 both before it plans, leaves out each item that matches, and names it in the note as
-`skipped: dropped on <day>`. It does not check what `promote` pulled from the backlog: a
-click or the user put that there, so a drop never skips it. `write` reads no drops, so a
+`skipped: dropped on <day>`. It checks what `promote` pulled from the backlog too, but
+plans it anyway and names it as `planned though dropped on <day>`: `promote` already took
+the line out of the backlog, and the line does not say whether the user scheduled it
+before the drop or after. `write` reads no drops, so a
 list written by hand keeps a dropped item. The matching has a limit: it sees links and words, not what happened since,
 so an item that still matches stays dropped for the 14 days even after its PR gets a new
 push. A `dropped.json` that is not a list of drops is refused in one line, as a bad sidecar is,
