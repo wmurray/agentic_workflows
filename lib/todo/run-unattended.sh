@@ -148,7 +148,8 @@ gather="$GATHER --since \"${window[0]}\" --jira-days ${window[1]} --recent-days 
 rules=("Read(/$VAULT/Daily Notes/**)")
 if [ "$mode" = daily ]; then
   rules+=("Read(/$BACKLOG_FILE)" "Read(/$scratch/**)" "Edit(/$scratch/**)")
-  rules+=("Bash($TODO_PY write *)" "Bash($TODO_PY note-put *)" "Bash($TODO_PY apply *)" "Bash($TODO_PY promote *)")
+  rules+=("Bash($TODO_PY write *)" "Bash($TODO_PY note-put *)" "Bash($TODO_PY apply *)" "Bash($TODO_PY promote *)"
+          "Bash($TODO_PY dropped)" "Bash($TODO_PY match --file *)")
 else
   rules+=("Read(/$scratch/**)" "Edit(/$scratch/**)")
   rules+=("Bash($TODO_PY show)" "Bash($TODO_PY tick *)" "Bash($TODO_PY note-put *)"

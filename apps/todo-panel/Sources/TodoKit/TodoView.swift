@@ -51,6 +51,24 @@ public struct TodoView: Decodable, Equatable, Sendable {
         public var choice: Choice?
         /// Why `apply` could not file the last click, until the next one.
         public var skipped: String?
+        /// The other days the same work was proposed, oldest first.
+        public var alsoProposed: [String]
+
+        private enum CodingKeys: String, CodingKey {
+            case id, text, move, label, choice, skipped, alsoProposed = "also_proposed"
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(String.self, forKey: .id)
+            text = try c.decode(String.self, forKey: .text)
+            move = try c.decode(String.self, forKey: .move)
+            label = try c.decode(String.self, forKey: .label)
+            choice = try c.decodeIfPresent(Choice.self, forKey: .choice)
+            skipped = try c.decodeIfPresent(String.self, forKey: .skipped)
+            // A todo.py from before cards sends no list.
+            alsoProposed = try c.decodeIfPresent([String].self, forKey: .alsoProposed) ?? []
+        }
     }
 
     public struct Choice: Decodable, Equatable, Sendable {

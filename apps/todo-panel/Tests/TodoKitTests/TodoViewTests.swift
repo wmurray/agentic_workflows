@@ -25,6 +25,13 @@ final class TodoViewTests: XCTestCase {
         XCTAssertTrue(try decode(#"{"name": "Priorities", "items": []}"#).ticks)
     }
 
+    func testAProposalSaysWhichOtherDaysTheWorkWasProposed() throws {
+        let decode = { (json: String) in try JSONDecoder().decode(TodoView.Proposal.self, from: Data(json.utf8)) }
+        let card = #"{"id": "fix-ci", "text": "Fix CI", "move": "drop", "label": "Drop", "also_proposed": ["2026-12-10"]}"#
+        XCTAssertEqual(try decode(card).alsoProposed, ["2026-12-10"])
+        XCTAssertEqual(try decode(#"{"id": "fix-ci", "text": "Fix CI", "move": "drop", "label": "Drop"}"#).alsoProposed, [])
+    }
+
     func testAMeetingHasPassedOnceItEnds() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "America/New_York")!

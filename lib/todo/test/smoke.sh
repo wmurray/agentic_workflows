@@ -523,6 +523,17 @@ for when in after before; do
   says "an apply that crashed $when writing the backlog, run again, files the move once" yes '^1$'  filed
   says "  ... and forgets it"                   yes '^bisect thread$'  sh -c 'TODO_DIR="$0" python3 "$1" show | jq -r "[.proposals[].id] | sort | join(\" \")"' "$WORK/crash" "$TODO_PY"
 done
+# carried: Thursday's apply crashes after it files the click, then Friday's /eod proposes the item in other case and estimate
+printf '## Priorities\n- Fix CI on draft [#52](%s/52) (~20m)\n' "$APP" | on carried 2026-12-10 todo write >/dev/null
+printf '%s' '[{"id":"fix-ci-on-draft-52","move":"tomorrow"}]' | on carried 2026-12-10 todo propose
+on carried 2026-12-10 todo choose fix-ci-on-draft-52 week >/dev/null
+cp "$FIX/backlog.md" "$WORK/carried-backlog.md"
+on carried 2026-12-10 python3 "$WORK/crash.py" "$(dirname "$TODO_PY")" after "$WORK/carried-backlog.md" 2>/dev/null
+on carried 2026-12-10 todo wipe
+printf '## Priorities\n- fix CI on draft [#52](%s/52) (~30m)\n' "$APP" | on carried 2026-12-11 todo write >/dev/null
+printf '%s' '[{"id":"fix-ci-on-draft-52","move":"tomorrow"}]' | on carried 2026-12-11 todo propose
+on carried 2026-12-11 todo apply --backlog "$WORK/carried-backlog.md" >/dev/null
+says "a proposal that joins a click after a crashed apply takes its saved line, so it is not filed again" yes '^1 0$'  sh -c 'printf "%s %s" "$(grep -ci "draft \[#52\]" "$0")" "$(jq ".proposals | length" "$1/today.state.json")"' "$WORK/carried-backlog.md" "$WORK/carried"
 todo choose thread ice --reason "waiting on the design review" >/dev/null
 grep -v 'On ice' "$WORK/backlog.md" > "$WORK/no-ice.md"
 cp -R "$TODO_DIR" "$WORK/ice-dir"
@@ -542,6 +553,191 @@ says "a clicked ice move lands in On ice with its reason" yes '^- \[ \] Reply to
 says "with TODO_WRITE_ROOT set, a backlog outside it is refused" yes '^todo: will not write outside TODO_WRITE_ROOT: .*/backlog\.md$'  env TODO_WRITE_ROOT="$WORK/sandbox" python3 "$TODO_PY" apply --backlog "$WORK/backlog.md"
 says "a missing backlog is refused in one line" yes '^todo: No such file or directory: .*/nowhere\.md$'  todo apply --backlog "$WORK/nowhere.md"
 says "an unknown choose flag is refused"       yes '^todo: usage: choose ID MOVE \[--next YYYY-MM-DD\] \[--reason TEXT\]$'  todo choose thread drop --why
+
+echo "match: two proposals are the same work when they share a link and enough words, or with no links, more words"
+# same '<text>' '<text>': the links two texts share, the overlap of their other words, and
+# whether the matcher takes them as the same work
+same() { python3 - "$(dirname "$TODO_PY")" "$1" "$2" <<'MATCH'
+import sys
+sys.path.insert(0, sys.argv[1])
+import todo
+a, b = todo.work_key(sys.argv[2]), todo.work_key(sys.argv[3])
+print(len(a[0] & b[0]), f"{todo.overlap(a[1], b[1]):.2f}", "same" if todo.same_work(a, b) else "apart")
+MATCH
+}
+API=https://git.example/api/pull APP=https://git.example/app/pull DOC=https://docs.example ISSUE=https://tracker.example/issue
+says "a batch reworded, with its four PRs, is the same work" yes '^4 0\.82 same$'  same \
+  "Review the auth hardening PRs [#45]($API/45), [#46]($API/46), [#47]($API/47) and [#48]($API/48) and note the risky ones before the release cut (~45m)" \
+  "Review the auth hardening batch [#45]($API/45), [#46]($API/46), [#47]($API/47), [#48]($API/48) and note the risky ones before the release cut (~1h)"
+says "a fix reworded shorter, with its one PR, is the same work" yes '^1 0\.83 same$'  same \
+  "Fix the failing CI on draft [#52]($APP/52) for the parser job (~30m)" \
+  "Fix CI on draft [#52]($APP/52) for the parser job (~20m)"
+says "a review reworded, with its PR, spec and thread, is the same work" yes '^3 0\.62 same$'  same \
+  "Review the retry backoff PR [#50]($APP/50) against [the spec]($DOC/spec) and [the thread]($DOC/thread) to approve and merge (~20m)" \
+  "Review [#50]($APP/50): check retry backoff against [the spec]($DOC/spec) and [the thread]($DOC/thread) to approve (~15m)"
+says "two bumps checked one day and prepared the next are the same work" yes '^2 0\.50 same$'  same \
+  "Check the app dependency bumps [#61]($APP/61) and [#62]($APP/62) (~15m)" \
+  "Prepare the app dependency bumps [#61]($APP/61) and [#62]($APP/62) for release (~20m)"
+says "finishing an issue and commenting on it are different work" yes '^1 0\.25 apart$'  same \
+  "Finish the [metrics cleanup]($ISSUE/41) work (~1h)" \
+  "Post a comment on the [metrics cleanup]($ISSUE/41) work (~10m)"
+says "two PRs under one epic are different work" yes '^1 0\.29 apart$'  same \
+  "Review the parser rewrite [#39]($APP/39) from [the migration epic]($ISSUE/7) (~30m)" \
+  "Review the retry backoff change [#50]($APP/50) from [the migration epic]($ISSUE/7) (~20m)"
+says "  ... even when they share the spec as well" yes '^2 0\.38 apart$'  same \
+  "Review the parser rewrite [#39]($APP/39) from [the migration epic]($ISSUE/7) against [the spec]($DOC/spec) (~30m)" \
+  "Review the retry backoff change [#50]($APP/50) from [the migration epic]($ISSUE/7) against [the spec]($DOC/spec) (~20m)"
+says "a review and the release notes for the same PRs are different work" yes '^2 0\.00 apart$'  same \
+  "Review [#61]($APP/61) and [#62]($APP/62) (~20m)" "Write release notes covering [#61]($APP/61) and [#62]($APP/62) (~30m)"
+says "with no links, the same words are the same work" yes '^0 1\.00 same$'  same \
+  "Write the onboarding notes for new hires (~30m)" "Write onboarding notes for the new hires (~45m)"
+says "  ... but one word in three apart is not"  yes '^0 0\.67 apart$'  same \
+  "Write the onboarding notes for new hires (~30m)" "Read the onboarding notes for new hires (~30m)"
+says "an item with a link and one without are never the same work" yes '^0 0\.75 apart$'  same \
+  "Fix CI on draft [#52]($APP/52) (~20m)" "Fix CI on draft 52 (~20m)"
+says "a link with a capital in its host, a #fragment or a trailing slash is the same link" yes '^1 1\.00 same$'  same \
+  "Fix CI on draft [#52]($APP/52) (~20m)" "Fix CI on draft [#52](https://Git.Example/app/pull/52/#issuecomment-1) (~20m)"
+says "  ... and one the URL parser cannot read is kept as written" yes '^1 1\.00 same$'  same "Fix the [proxy](http://[oops) (~5m)" "Fix the [proxy](http://[oops) (~10m)"
+says "a link with no target is no link"       yes '^0 0\.75 same$'  same "Fix CI on draft [#52]() (~20m)" "Fix CI on draft 52 (~20m)"
+says "two items with no words and no links are never the same work" yes '^0 1\.00 apart$'  same "(~20m)" "(~30m)"
+says "C++ and C# are different words"         yes '^0 0\.50 apart$'  same "Fix the C++ build (~20m)" "Fix the C# build (~20m)"
+
+echo "group: proposals for the same work show as one card, with one choice"
+# grp <cmd...>: run on Friday 12-11 in $WORK/group
+grp() { TODO_DIR="$WORK/group" TODO_TODAY=2026-12-11 "$@"; }
+# prop <id> <text> <move> <proposed on>: a proposal as propose stores it, with no choice
+prop() { jq -n --arg id "$1" --arg text "$2" --arg move "$3" --arg on "$4" '{id: $id, text: $text, move: $move, date: (if $move == "drop" then null else "2026-12-14" end), by: null, reason: null, proposed_on: $on, choice: null}'; }
+# proposals <json>...: a state holding these proposals and nothing else, in $WORK/group
+proposals() { mkdir -p "$WORK/group"; jq -s '{version: 1, date: "2026-12-11", ticks: {}, proposals: .}' <(printf '%s\n' "$@") >"$WORK/group/today.state.json"; }
+proposals \
+  "$(prop fix-the-failing-ci-on "Fix the failing CI on draft [#52]($APP/52) for the parser job (~30m)" tomorrow 2026-12-10)" \
+  "$(prop post-a-comment-on "Post a comment on the [metrics cleanup]($ISSUE/41) work (~10m)" warm 2026-12-10)" \
+  "$(prop fix-ci-on-draft-52 "Fix CI on draft [#52]($APP/52) for the parser job (~20m)" tomorrow 2026-12-11)"
+says "two proposals for the same work show as one card, under the newest" yes '^post-a-comment-on fix-ci-on-draft-52$'  grp view '[.proposals[].id] | join(" ")'
+says "  ... which lists the other days it was proposed, and a card alone lists none" yes '^post-a-comment-on: fix-ci-on-draft-52:2026-12-10$'  grp view '[.proposals[] | "\(.id):\(.also_proposed | join(","))"] | join(" ")'
+says "  ... and the state keeps every proposal" yes '^3$'  grp sj '.proposals | length'
+proposals \
+  "$(prop finish-the-metrics-cleanup-work "Finish the [metrics cleanup]($ISSUE/41) work (~1h)" tomorrow 2026-12-10)" \
+  "$(prop post-a-comment-on "Post a comment on the [metrics cleanup]($ISSUE/41) work (~10m)" warm 2026-12-11)"
+says "proposals under the thresholds stay two cards" yes '^finish-the-metrics-cleanup-work post-a-comment-on$'  grp view '[.proposals[].id] | join(" ")'
+proposals \
+  "$(prop review-the-docs-for "Review the docs for the auth service (~20m)" drop 2026-12-10 | jq -c '.choice = {move: "drop", date: null, by: null, reason: null}')" \
+  "$(prop review-the-docs-for "Review the docs for the billing flow (~20m)" warm 2026-12-11)"
+says "proposals with one id and other words are two cards, each with its own id" yes '^review-the-docs-for-[0-9a-f]{4}:drop review-the-docs-for-[0-9a-f]{4}:null$'  grp view '[.proposals[] | "\(.id):\(.choice.move)"] | join(" ")'
+says "  ... so a click on the id they share is refused" yes '^todo: no proposed move for "review-the-docs-for"$'  grp todo choose review-the-docs-for warm
+billing="$(grp view '.proposals[1].id')"
+grp todo choose "$billing" warm
+says "  ... and choosing the card's own move reuses its date" yes '^drop:null warm:2026-12-14$'  grp sj '[.proposals[] | "\(.choice.move):\(.choice.date)"] | join(" ")'
+says "  ... and a click keeps the card's id, so a second click from the same view lands" yes '^exit=0 ice$'  grp sh -c 'python3 "$0" choose "$1" ice --reason "waiting on billing"; printf "exit=%s " "$?"; jq -r ".proposals[1].choice.move" "$TODO_DIR/today.state.json"' "$TODO_PY" "$billing"
+proposals \
+  "$(prop fix-the-failing-ci-on "Fix the failing CI on draft [#52]($APP/52) for the parser job (~30m)" tomorrow 2026-12-10)" \
+  "$(prop post-a-comment-on "Post a comment on the [metrics cleanup]($ISSUE/41) work (~10m)" warm 2026-12-10)" \
+  "$(prop fix-ci-on-draft-52 "Fix CI on draft [#52]($APP/52) for the parser job (~20m)" tomorrow 2026-12-11)"
+grp todo choose fix-ci-on-draft-52 nextweek >/dev/null
+says "a click on the card chooses for every proposal in it" yes '^fix-the-failing-ci-on:nextweek post-a-comment-on:null fix-ci-on-draft-52:nextweek$'  grp sj '[.proposals[] | "\(.id):\(.choice.move)"] | join(" ")'
+cp "$FIX/backlog.md" "$WORK/backlog-group.md"
+says "apply files the card once"               yes '^filed 1 of 2 proposed moves 1$'  grp sh -c 'printf "%s " "$(python3 "$0" apply --backlog "$1")"; grep -c "draft \[#52\]" "$1"' "$TODO_PY" "$WORK/backlog-group.md"
+says "  ... in its newest wording, and forgets every proposal on it" yes '^- \[ \] \[2026-12-14\] Fix CI on draft \[#52\]\(https://git\.example/app/pull/52\) for the parser job \(by: 2026-12-18\) post-a-comment-on$'  grp sh -c 'grep "draft \[#52\]" "$1" | tr "\n" " "; jq -r "[.proposals[].id] | join(\" \")" "$TODO_DIR/today.state.json"' "$TODO_PY" "$WORK/backlog-group.md"
+# reworded: Thursday's list proposes for the fix, and Friday's list words it shorter
+printf '## Priorities\n- Fix the failing CI on draft [#52](%s/52) for the parser job (~30m)\n' "$APP" | on reworded 2026-12-10 todo write >/dev/null
+printf '%s' '[{"id":"fix-the-failing-ci-on","move":"tomorrow"}]' | on reworded 2026-12-10 todo propose
+on reworded 2026-12-10 todo wipe
+printf '## Priorities\n- Fix CI on draft [#52](%s/52) for the parser job (~20m)\n' "$APP" | on reworded 2026-12-11 todo write >/dev/null
+says "Thursday's proposal for the same work does not let wipe drop Friday's item" yes '^todo: "fix-ci-on-draft-52" is unticked and has no proposed move'  on reworded 2026-12-11 todo wipe
+printf '%s' '[{"id":"fix-ci-on-draft-52","move":"tomorrow"}]' | on reworded 2026-12-11 todo propose
+says "a proposal for the same work in new words keeps the old one, as only the same text replaces" yes '^fix-the-failing-ci-on:2026-12-10 fix-ci-on-draft-52:2026-12-11$'  on reworded 2026-12-11 sj '[.proposals[] | "\(.id):\(.proposed_on)"] | join(" ")'
+says "  ... and they show as one card, which lists the day the old one was proposed" yes '^fix-ci-on-draft-52:2026-12-10$'  on reworded 2026-12-11 view '[.proposals[] | "\(.id):\(.also_proposed | join(","))"] | join(" ")'
+on reworded 2026-12-11 todo choose fix-ci-on-draft-52 nextweek >/dev/null
+on reworded 2026-12-11 todo wipe
+printf '## Priorities\n- Fix CI for the parser job on draft [#52](%s/52) (~20m)\n' "$APP" | on reworded 2026-12-12 todo write >/dev/null
+printf '%s' '[{"id":"fix-ci-for-the-parser","move":"tomorrow"}]' | on reworded 2026-12-12 todo propose
+says "a new proposal never replaces one already chosen" yes '^fix-the-failing-ci-on:nextweek fix-ci-on-draft-52:nextweek fix-ci-for-the-parser:null$'  on reworded 2026-12-12 sj '[.proposals[] | "\(.id):\(.choice.move)"] | join(" ")'
+says "  ... nor takes its click: it shows as a card of its own" yes '^fix-ci-on-draft-52:nextweek:2026-12-10 fix-ci-for-the-parser:null:$'  on reworded 2026-12-12 view '[.proposals[] | "\(.id):\(.choice.move):\(.also_proposed | join(","))"] | join(" ")'
+
+# again: Wednesday proposes the fix, Thursday's click chooses this week, and Thursday's /eod proposes the same text again
+printf '## Priorities\n- Fix CI on draft [#52](%s/52) (~20m)\n' "$APP" >"$WORK/again.md"
+on again 2026-12-09 todo write "$WORK/again.md" >/dev/null
+printf '%s' '[{"id":"fix-ci-on-draft-52","move":"tomorrow"}]' | on again 2026-12-09 todo propose
+on again 2026-12-09 todo wipe
+on again 2026-12-10 todo write "$WORK/again.md" >/dev/null
+on again 2026-12-10 todo choose fix-ci-on-draft-52 week >/dev/null
+printf '%s' '[{"id":"fix-ci-on-draft-52","move":"tomorrow"}]' | on again 2026-12-10 todo propose
+says "a new proposal with the text of a clicked one takes its click" yes '^2026-12-09:week 2026-12-10:week 1$'  on again 2026-12-10 sj '[.proposals[] | "\(.proposed_on):\(.choice.move)"] + [[.proposals[].choice.click] | unique | length | tostring] | join(" ")'
+says "  ... so it joins the clicked card, which lists the day it was first proposed" yes '^fix-ci-on-draft-52:week:2026-12-09$'  on again 2026-12-10 view '[.proposals[] | "\(.id):\(.choice.move):\(.also_proposed | join(","))"] | join(" ")'
+says "  ... and counts for the wipe, as a move proposed for this list" yes '^wiped$'  on again 2026-12-10 sh -c 'python3 "$0" wipe && echo wiped' "$TODO_PY"
+cp "$FIX/backlog.md" "$WORK/backlog-again.md"
+says "  ... and apply files the card once and forgets both proposals" yes '^filed 1 of 1 proposed moves 1 0$'  on again 2026-12-11 sh -c 'printf "%s " "$(python3 "$0" apply --backlog "$1")"; printf "%s %s" "$(grep -c "draft \[#52\]" "$1")" "$(jq ".proposals | length" "$TODO_DIR/today.state.json")"' "$TODO_PY" "$WORK/backlog-again.md"
+
+# twin: a click and an unclicked proposal with its text from the same day, as a sidecar from before same-text proposals joined a click
+proposals "$(prop fix-ci-on-draft-52 "Fix CI on draft [#52]($APP/52) (~20m)" tomorrow 2026-12-10 | jq -c '.choice = {move: "warm", date: "2026-12-14", by: null, reason: null, click: "c1"}')" "$(prop fix-ci-on-draft-52 "Fix CI on draft [#52]($APP/52) (~20m)" tomorrow 2026-12-10)"
+says "two cards with one id, day and text each get an id, the second a longer digest" yes '^fix-ci-on-draft-52-[0-9a-f]{4}:warm fix-ci-on-draft-52-[0-9a-f]{8}:null$'  grp view '[.proposals[] | "\(.id):\(.choice.move)"] | join(" ")'
+grp todo choose "$(grp view '.proposals[1].id')" tomorrow >/dev/null
+says "  ... and a click on the second chooses for it alone" yes '^warm:c1 tomorrow:[0-9a-f]{12}$'  grp sj '[.proposals[] | "\(.choice.move):\(.choice.click)"] | join(" ")'
+
+# add <json>: one more proposal in $WORK/group, as /eod would add it after a click
+add() { jq --argjson p "$1" '.proposals += [$p]' "$WORK/group/today.state.json" >"$WORK/group/next.json" && mv "$WORK/group/next.json" "$WORK/group/today.state.json"; }
+# collide: Wednesday's reply on #45 is clicked, then Thursday's reply on #46 gets the same id
+proposals "$(prop reply-to-the-review-comments "Reply to the review comments on [#45]($APP/45) (~15m)" tomorrow 2026-12-09)"
+grp todo choose reply-to-the-review-comments nextweek >/dev/null
+add "$(prop reply-to-the-review-comments "Reply to the review comments on [#46]($APP/46) (~15m)" tomorrow 2026-12-10)"
+says "two items with one id show as two cards, each with its own choice" yes '^45:nextweek 46:null$'  grp view '[.proposals[] | "\(.text | capture("#(?<n>[0-9]+)").n):\(.choice.move)"] | join(" ")'
+cp "$FIX/backlog.md" "$WORK/backlog-collide.md"
+says "  ... and apply files the clicked one and keeps the other" yes '^1 0 46$'  grp sh -c 'python3 "$0" apply --backlog "$1" >/dev/null; printf "%s %s " "$(grep -c "comments on \[#45\]" "$1")" "$(grep -c "comments on \[#46\]" "$1")"; jq -r "[.proposals[].text | capture(\"#(?<n>[0-9]+)\").n] | join(\" \")" "$TODO_DIR/today.state.json"' "$TODO_PY" "$WORK/backlog-collide.md"
+
+# both: #45 is clicked tomorrow and #46 drop, then /eod proposes the two together
+proposals "$(prop review-45 "Review [#45]($API/45) (~20m)" tomorrow 2026-12-10)" "$(prop review-46 "Review [#46]($API/46) (~20m)" drop 2026-12-10)"
+grp todo choose review-45 tomorrow >/dev/null
+grp todo choose review-46 drop >/dev/null
+add "$(prop review-45-and-46 "Review [#45]($API/45) and [#46]($API/46) (~30m)" tomorrow 2026-12-11)"
+says "a proposal for the work of two clicked cards joins neither" yes '^review-45:tomorrow review-46:drop review-45-and-46:null$'  grp view '[.proposals[] | "\(.id):\(.choice.move)"] | join(" ")'
+cp "$FIX/backlog.md" "$WORK/backlog-both.md"
+says "  ... so apply files each click and keeps it" yes '^1 review-45-and-46$'  grp sh -c 'python3 "$0" apply --backlog "$1" >/dev/null; printf "%s " "$(grep -c "^- \[ \] \[2026-12-14\] Review \[#45\]" "$1")"; jq -r "[.proposals[].id] | join(\" \")" "$TODO_DIR/today.state.json"' "$TODO_PY" "$WORK/backlog-both.md"
+says "  ... and the drop remembers only the wording it was clicked on" yes '^Review \[#46\]\(https://git\.example/api/pull/46\) \(~20m\)$'  jq -r '[.[].text] | join("|")' "$WORK/group/dropped.json"
+rm "$WORK/group/dropped.json"
+
+# twice: a click, then an unclicked proposal with the same text clicked to the same move, as a sidecar from before same-text proposals joined a click
+proposals "$(prop fix-ci-on-draft-52 "Fix CI on draft [#52]($APP/52) (~20m)" tomorrow 2026-12-10)"
+grp todo choose fix-ci-on-draft-52 nextweek >/dev/null
+add "$(prop fix-ci-on-draft-52 "Fix CI on draft [#52]($APP/52) (~20m)" tomorrow 2026-12-11)"
+grp todo choose "$(grp view '[.proposals[] | select(.choice == null)][0].id')" nextweek >/dev/null
+cp "$FIX/backlog.md" "$WORK/backlog-twice.md"
+says "two clicks that make the same line file it once, and both are done" yes '^1 0$'  grp sh -c 'python3 "$0" apply --backlog "$1" >/dev/null; printf "%s %s" "$(grep -c "draft \[#52\]" "$1")" "$(jq ".proposals | length" "$TODO_DIR/today.state.json")"' "$TODO_PY" "$WORK/backlog-twice.md"
+
+proposals \
+  "$(prop check-the-app-dependency-bumps "Check the app dependency bumps [#61]($APP/61) and [#62]($APP/62) (~15m)" tomorrow 2026-12-10)" \
+  "$(prop prepare-the-app-dependency-bumps "Prepare the app dependency bumps [#61]($APP/61) and [#62]($APP/62) for release (~20m)" warm 2026-12-10)"
+says "two items on one list are two cards, even for the same work" yes '^check-the-app-dependency-bumps prepare-the-app-dependency-bumps$'  grp view '[.proposals[].id] | join(" ")'
+
+echo "drop: a dropped item is remembered for two weeks, so /daily can leave it out"
+proposals \
+  "$(prop review-45-and-46 "Review [#45]($API/45) and [#46]($API/46) for the auth hardening batch (~45m)" tomorrow 2026-12-10)" \
+  "$(prop review-the-auth-hardening "Review the auth hardening batch [#45]($API/45) [#46]($API/46) (~45m)" tomorrow 2026-12-11)"
+grp todo choose review-the-auth-hardening drop
+says "choosing drop remembers the work for two weeks" yes '^2026-12-11 2026-12-25 https://git.example/api/pull/45,https://git.example/api/pull/46 auth,batch,hardening,review$'  jq -r '.[] | "\(.day) \(.expires) \(.links | join(",")) \(.words | join(","))"' "$WORK/group/dropped.json"
+says "  ... in a file only you can read" yes '^600$'  stat -f %Lp "$WORK/group/dropped.json"
+says "dropped lists what is remembered" yes '^Review the auth hardening batch \[#45\]\(https://git\.example/api/pull/45\) \[#46\]\(https://git\.example/api/pull/46\) \(~45m\) 2026-12-11$'  grp sh -c 'python3 "$0" dropped | jq -r ".[] | \"\(.text) \(.day)\""' "$TODO_PY"
+says "  ... until it expires, 14 days after the drop" yes '^1 0$'  grp sh -c 'printf "%s %s" "$(TODO_TODAY=2026-12-24 python3 "$0" dropped | jq length)" "$(TODO_TODAY=2026-12-25 python3 "$0" dropped | jq length)"' "$TODO_PY"
+says "match finds dropped work in new words, and misses other work and unlinked words" yes '^2026-12-11 null null$'  grp sh -c 'python3 "$0" match "Re-review [#45]($1/45) and [#46]($1/46) for the auth hardening batch (~20m)" "Review [#47]($1/47) for the auth hardening batch (~30m)" "Review the auth hardening batch (~45m)" | jq -r "[.[].dropped_on | tostring] | join(\" \")"' "$TODO_PY" "$API"
+printf '## Priorities\n\n- [ ] Re-review [#45](%s/45) and [#46](%s/46) for the auth hardening batch (~20m)\n- Review [#47](%s/47) for the auth hardening batch (~30m) <!-- id:review-47 -->\n' "$API" "$API" "$API" >"$WORK/candidates.md"
+says "  ... and reads the items of a draft from a file" yes '^2026-12-11:Re-review null:Review$'  grp sh -c 'python3 "$0" match --file "$1" | jq -r "[.[] | \"\(.dropped_on):\(.text | split(\" \")[0])\(.text | if test(\"<!--\") then \" marker\" else \"\" end)\"] | join(\" \")"' "$TODO_PY" "$WORK/candidates.md"
+says "  ... but takes no item text as arguments in a run, where titles come from outside" yes '^todo: will not take item text as arguments with TODO_SCRATCH set, give a file inside it$'  grp env TODO_SCRATCH="$WORK" python3 "$TODO_PY" match "Review [#47]($API/47) (~30m)"
+mkdir -p "$WORK/match-scratch"
+says "  ... nor a file outside TODO_SCRATCH"     yes '^todo: will not read outside TODO_SCRATCH: .*/candidates\.md$'  grp env TODO_SCRATCH="$WORK/match-scratch" python3 "$TODO_PY" match --file "$WORK/candidates.md"
+says "/daily keeps what promote pulled out of the dropped check, as the backlog scheduled it" yes '^1$'  grep -cF 'leaving out the items `promote` printed' "$HERE/../../../commands/daily.md"
+grp todo choose review-the-auth-hardening nextweek
+says "another move on the card forgets the drop" yes '^\[\]$'  grp sh -c 'python3 "$0" dropped | jq -c .' "$TODO_PY"
+printf '{}\n' >"$WORK/group/dropped.json"
+says "a drops file that is not a list of drops is refused, not read as none" yes 'todo: .*/dropped.json is not a list of drops; move it aside'  grp todo dropped
+says "  ... and the card keeps its last choice, as a drop cannot be remembered" yes '^nextweek$'  grp sh -c 'python3 "$0" choose review-the-auth-hardening drop 2>/dev/null; jq -r "[.proposals[].choice.move] | unique | join(\",\")" "$TODO_DIR/today.state.json"' "$TODO_PY"
+# baddrop <jq edit>: a drops file holding one drop, made bad by the edit
+baddrop() { jq -n '[{text: "Review [#45]", links: ["https://git.example/api/pull/45"], words: ["review"], day: "2026-12-11", expires: "2026-12-25"}]' | jq "map($1)" >"$WORK/group/dropped.json"; }
+# oneline <cmd...>: the number of lines the command printed, then its output
+oneline() { local out; out="$("$@" 2>&1)"; printf '%s lines: %s' "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" "$out"; }
+for edit in 'del(.day)' '.links = [["x"]]' '.words = [1]' '.text = null' '.day = "20261211"' '.expires = "9999-12-31"' '.expires = "2026-12-10"'; do
+  baddrop "$edit"
+  says "a drop with $edit is refused in one line" yes '^1 lines: todo: .*/dropped\.json is not a list of drops; move it aside'  grp oneline python3 "$TODO_PY" match "Review [#45]($API/45) (~20m)"
+done
+says "  ... and so is a click while it is there" yes '^1 lines: todo: .*/dropped\.json is not a list of drops; move it aside'  grp oneline python3 "$TODO_PY" choose review-the-auth-hardening tomorrow
 
 echo "promote: /daily pulls due Scheduled items and spawns due Recurring ones, and touches nothing else"
 cp "$FIX/backlog-promote.md" "$WORK/promote.md"
@@ -862,6 +1058,8 @@ says "an eod run may not choose a move, which only your click makes" yes '^todo:
 says "  ... nor may a daily run"               yes '^todo: an unattended daily run may not use choose$'  asrun daily choose thread drop
 says "an eod run may not file moves in the backlog" yes '^todo: an unattended eod run may not use apply$'  asrun eod apply --backlog "$WORK/backlog.md"
 says "  ... nor promote from it"                yes '^todo: an unattended eod run may not use promote$'  asrun eod promote --backlog "$WORK/backlog.md"
+says "  ... nor read the drops"                 yes '^todo: an unattended eod run may not use dropped$'  asrun eod dropped
+says "  ... nor match items against them"       yes '^todo: an unattended eod run may not use match$'  asrun eod match --file "$FIX/draft-day.md"
 says "a daily run may not archive"             yes '^todo: an unattended daily run may not use archive$'  asrun daily archive
 says "an eod run may not force a wipe"         yes '^todo: an unattended run may not use wipe --force$'  asrun eod wipe --force
 says "  ... nor untick an item"                yes '^todo: an unattended run may not use tick --undo$'  asrun eod tick pr-12 --undo
@@ -869,6 +1067,8 @@ says "  ... and the list and its state are as they were" yes '^same present$'  s
 says "an unknown TODO_RUN is refused"          yes '^todo: TODO_RUN must be daily or eod, got "lunch"$'  asrun lunch show
 asrun eod tick thread
 says "an eod run may tick"                     yes '^pr-12 thread$'  jq -r '.ticks | keys | join(" ")' "$WORK/asrun/today.state.json"
+says "a daily run may list the drops and match its draft against them" yes '^\[\] \[null\]$'  env TODO_DIR="$WORK/asrun" TODO_RUN=daily sh -c 'printf "%s %s" "$(python3 "$0" dropped | jq -c .)" "$(python3 "$0" match --file "$1" | jq -c "[.[].dropped_on] | unique")"' "$TODO_PY" "$FIX/draft-day.md"
+says "  ... and an eod run may not"         yes '^todo: an unattended eod run may not use match$'  asrun eod match --file "$FIX/draft-day.md"
 
 echo "run-unattended: one headless run, one line out, an exit code a schedule can read"
 RUN="$HERE/../run-unattended.sh"
@@ -1055,9 +1255,10 @@ rules() { grep -A100 -x -- --allowedTools "$STUB_ARGS" | tail -n +2; }
 rules_are() { printf '%s\n' "$@" >"$WORK/rules.want"; rules | diff "$WORK/rules.want" - && echo same; }
 TP="$(cd "$HERE/.." && pwd)/todo.py" GA="$(cd "$HERE/../.." && pwd)/workspace-context.sh"
 SCRD="$TODO_DIR/run/daily" SCRE="$TODO_DIR/run/eod"
-says "daily may read the daily notes and the backlog, draft in scratch, write the list and note, file moves, promote, gather and pull, and never edit the backlog" yes '^same$'  rules_are \
+says "daily may read the daily notes and the backlog, draft in scratch, write the list and note, file moves, promote, read the drops, gather and pull, and never edit the backlog" yes '^same$'  rules_are \
   "Read(/$VAULT/Daily Notes/**)" "Read(/$BACKLOG_FILE)" "Read(/$SCRD/**)" "Edit(/$SCRD/**)" \
   "Bash($TP write *)" "Bash($TP note-put *)" "Bash($TP apply *)" "Bash($TP promote *)" \
+  "Bash($TP dropped)" "Bash($TP match --file *)" \
   "Bash($GA --since \"3 days ago\" --jira-days 3 --recent-days 3)" "Bash($WORK/bin/vault-sync.sh pull)"
 run daily >/dev/null; runenv STUB_DO="$WIPE" "$RUN" eod >/dev/null
 says "eod may read the daily notes, draft in scratch, read and tick the list, write the note, propose, wipe without --force, gather and pull, and nothing else" yes '^same$'  rules_are \
@@ -1073,6 +1274,7 @@ runenv EOD_UNATTENDED_PUSH=1 "$RUN" daily >/dev/null
 says "  ... but never daily"                  yes '^same$'  rules_are \
   "Read(/$VAULT/Daily Notes/**)" "Read(/$BACKLOG_FILE)" "Read(/$SCRD/**)" "Edit(/$SCRD/**)" \
   "Bash($TP write *)" "Bash($TP note-put *)" "Bash($TP apply *)" "Bash($TP promote *)" \
+  "Bash($TP dropped)" "Bash($TP match --file *)" \
   "Bash($GA --since \"3 days ago\" --jira-days 3 --recent-days 3)" "Bash($WORK/bin/vault-sync.sh pull)"
 
 run daily >/dev/null
