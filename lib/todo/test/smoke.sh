@@ -1093,6 +1093,17 @@ exit "${STUB_EXIT:-0}"
 STUB
 chmod +x "$WORK/bin/claude"
 export CLAUDE_BIN="$WORK/bin/claude" STUB_ARGS="$WORK/claude.args"
+# A stub caffeinate: keeps its arguments and its pid, then waits for the last argument's
+# process to exit, as -w does.
+cat >"$WORK/bin/caffeinate" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$@" >"$STUB_ARGS.caff"
+echo $$ >"$STUB_ARGS.caff.pid"
+watched="${*: -1}"
+while kill -0 "$watched" 2>/dev/null; do sleep 0.1; done
+STUB
+chmod +x "$WORK/bin/caffeinate"
+export TODO_CAFFEINATE="$WORK/bin/caffeinate"
 export VAULT_ROOT="$WORK/vault" VAULT="$WORK/vault/Work"
 export BACKLOG_FILE="$VAULT/Task Backlog.md"
 export TODO_COMMANDS_DIR="$FIX/commands"
@@ -1383,6 +1394,35 @@ says "  ... and the first run finishes"         yes '^exit=0 daily: wrote the no
 says "  ... with the list the second run would have wiped" yes '^<!-- todo v1 date:2026-12-07 -->$'  head -1 "$TODO_DIR/today.md"
 rm -f "$STUB_ARGS.inside"
 says "TODO_LOCK_WAIT that isn't whole seconds fails" yes '^exit=1 eod: TODO_LOCK_WAIT must be whole seconds, got 1m$'  runenv TODO_LOCK_WAIT=1m "$RUN" eod
+
+echo "run-unattended: holds the Mac awake while it runs"
+# A Mac asleep at the start time runs the job in a dark wake of a few seconds, then sleeps
+# again with claude frozen mid-run. A caffeinate assertion holds it awake for the run.
+fresh; rm -f "$STUB_ARGS".caff* "$STUB_ARGS.held"
+# The stub claude notes whether the stub caffeinate is up, and which process started it.
+# released PIDFILE: "gone" once the caffeinate that wrote PIDFILE has exited
+released() { [ -s "$1" ] || { echo "never started"; return; }; gone "$1"; }
+SAW='for _ in $(seq 50); do [ -s "$STUB_ARGS.caff.pid" ] && break; sleep 0.1; done; kill -0 "$(cat "$STUB_ARGS.caff.pid")" && echo "held $(ps -o ppid= -p "$PPID" | tr -d " ")" >"$STUB_ARGS.held"; '
+says "a run holds the Mac awake"              yes '^exit=0 daily: wrote the note and 6 items$'  runenv STUB_DO="$SAW$STUB_DO" "$RUN" daily
+says "  ... while claude runs, watching the runner itself" yes '^yes$'  sh -c 'read -r word pid <"$0"; [ "$word" = held ] && [ "$(tail -1 "$1")" = "$pid" ] && echo yes' "$STUB_ARGS.held" "$STUB_ARGS.caff"
+says "  ... with caffeinate -i -s -w, so neither idle sleep nor sleep on power takes it" yes '^-i -s -w [0-9]+$'  sh -c 'paste -sd" " "$0"' "$STUB_ARGS.caff"
+says "  ... and lets go once the run is over" yes '^gone$'  released "$STUB_ARGS.caff.pid"
+rm -f "$STUB_ARGS".caff*
+runenv STUB_DO="$SAW"'exit 3' "$RUN" daily >/dev/null
+says "  ... a failed run too"                 yes '^gone$'  released "$STUB_ARGS.caff.pid"
+rm -f "$STUB_ARGS".caff*
+TODO_TIMEOUT=60 STUB_DO='sleep 30' "$RUN" daily >/dev/null 2>&1 </dev/null &
+runner=$!
+for _ in $(seq 50); do [ -s "$STUB_ARGS.caff.pid" ] && break; sleep 0.1; done
+kill -TERM "$runner"; wait "$runner"
+says "  ... and a run stopped by a signal"    yes '^gone$'  released "$STUB_ARGS.caff.pid"
+rm -f "$STUB_ARGS".caff*
+fresh
+says "with no caffeinate the run still goes ahead" yes '^exit=0 daily: wrote the note and 6 items$'  runenv TODO_CAFFEINATE="$WORK/nocaffeinate" "$RUN" daily
+says "  ... and says so in the log"           yes ' daily: no caffeinate at .*/nocaffeinate, so the Mac may sleep during the run$'  cat "$TODO_LOG_DIR/2026-12-07-daily.log"
+says "  ... printing only the outcome"        yes '^1$'  sh -c '"$0" daily </dev/null 2>&1 | wc -l | tr -d " "' "$RUN"
+fresh; : >"$TODO_LOG_DIR/2026-12-07-daily.log"
+says "with no TODO_CAFFEINATE it uses /usr/bin/caffeinate, a full path launchd's PATH can't hide" yes '^exit=0 daily: wrote the note and 6 items no warning$'  sh -c 'out="$(env -u TODO_CAFFEINATE "$0" daily 2>&1 </dev/null)"; rc=$?; grep -q "no caffeinate" "$1" && w=warned || w="no warning"; echo "exit=$rc $out $w"' "$RUN" "$TODO_LOG_DIR/2026-12-07-daily.log"
 
 echo "schedule.py: the launchd templates, filled and checked, with nothing installed"
 SCHED="$HERE/../launchd/schedule.py"

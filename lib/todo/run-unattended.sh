@@ -32,6 +32,8 @@ log="$LOG_DIR/$day-$mode.log"
 # A schedule shows nobody the output, so the outcome goes to the day's log as well.
 report() { echo "$mode: $*"; { echo "$(date '+%F %T') $mode: $*" >>"$log"; } 2>/dev/null; }
 fail() { report "$*" >&2; exit 1; }
+# note: a line for the log only, so the run still prints one line
+note() { { echo "$(date '+%F %T') $mode: $*" >>"$log"; } 2>/dev/null; }
 # The C locale keeps month and day names in English, as the vault's paths spell them.
 on() { LC_ALL=C date -j -v"$1" -f %F "$day" "$2"; }
 mkdir -p "$LOG_DIR" || fail "cannot make $LOG_DIR"
@@ -84,6 +86,16 @@ grep -qE '^#+ Unattended mode[[:space:]]*$' "$COMMANDS_DIR/$mode.md" ||
 # todo.py refuses note and backlog writes outside this root.
 TODO_WRITE_ROOT="${TODO_WRITE_ROOT:-$VAULT}"
 export TODO_DIR TODO_WRITE_ROOT
+
+# launchd starts a job the Mac slept through at its next wake, which may be a dark wake
+# of a few seconds, and the run freezes when the Mac sleeps again. An assertion holds it
+# awake until this shell exits, however it exits. A full path, since launchd's PATH is short.
+CAFFEINATE="${TODO_CAFFEINATE:-/usr/bin/caffeinate}"
+if [ -x "$CAFFEINATE" ]; then
+  "$CAFFEINATE" -i -s -w $$ </dev/null >/dev/null 2>&1 &
+else
+  note "no caffeinate at $CAFFEINATE, so the Mac may sleep during the run"
+fi
 
 # One run at a time: launchd starts every job it missed during sleep at the next wake, so
 # the daily and eod can start together. The kernel drops the lock when this shell exits.
