@@ -1093,6 +1093,31 @@ exit "${STUB_EXIT:-0}"
 STUB
 chmod +x "$WORK/bin/claude"
 export CLAUDE_BIN="$WORK/bin/claude" STUB_ARGS="$WORK/claude.args"
+# A stub caffeinate: keeps its arguments and its pid, then waits for the last argument's
+# process to exit, as -w does.
+cat >"$WORK/bin/caffeinate" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$@" >"$STUB_ARGS.caff"
+echo $$ >"$STUB_ARGS.caff.pid"
+watched="${*: -1}"
+while kill -0 "$watched" 2>/dev/null; do sleep 0.1; done
+STUB
+chmod +x "$WORK/bin/caffeinate"
+export TODO_CAFFEINATE="$WORK/bin/caffeinate"
+# A stub pmset: prints STUB_SYSTEMSTATE for `-g systemstate` and STUB_SCHED for `-g sched`,
+# a full wake and a weekday wake at 8:25 when they are unset, then exits STUB_PMSET_EXIT.
+cat >"$WORK/bin/pmset" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+  "-g systemstate") printf '%s\n' "${STUB_SYSTEMSTATE-Current System Capabilities are: CPU Graphics Audio Network
+Current Power State: 4}" ;;
+  "-g sched") printf '%s\n' "${STUB_SCHED-Repeating power events:
+  wakepoweron at 8:25AM weekdays only}" ;;
+esac
+exit "${STUB_PMSET_EXIT:-0}"
+STUB
+chmod +x "$WORK/bin/pmset"
+export TODO_PMSET="$WORK/bin/pmset"
 export VAULT_ROOT="$WORK/vault" VAULT="$WORK/vault/Work"
 export BACKLOG_FILE="$VAULT/Task Backlog.md"
 export TODO_COMMANDS_DIR="$FIX/commands"
@@ -1384,6 +1409,73 @@ says "  ... with the list the second run would have wiped" yes '^<!-- todo v1 da
 rm -f "$STUB_ARGS.inside"
 says "TODO_LOCK_WAIT that isn't whole seconds fails" yes '^exit=1 eod: TODO_LOCK_WAIT must be whole seconds, got 1m$'  runenv TODO_LOCK_WAIT=1m "$RUN" eod
 
+echo "run-unattended: holds the Mac awake while it runs"
+# A Mac asleep at the start time runs the job in a dark wake of a few seconds, then sleeps
+# again with claude frozen mid-run. A caffeinate assertion holds it awake for the run.
+fresh; rm -f "$STUB_ARGS".caff* "$STUB_ARGS.held"
+# The stub claude notes whether the stub caffeinate is up, and which process started it.
+# released PIDFILE: "gone" once the caffeinate that wrote PIDFILE has exited
+released() { [ -s "$1" ] || { echo "never started"; return; }; gone "$1"; }
+SAW='for _ in $(seq 50); do [ -s "$STUB_ARGS.caff.pid" ] && break; sleep 0.1; done; kill -0 "$(cat "$STUB_ARGS.caff.pid")" && echo "held $(ps -o ppid= -p "$PPID" | tr -d " ")" >"$STUB_ARGS.held"; '
+says "a run holds the Mac awake"              yes '^exit=0 daily: wrote the note and 6 items$'  runenv STUB_DO="$SAW$STUB_DO" "$RUN" daily
+says "  ... while claude runs, watching the runner itself" yes '^yes$'  sh -c 'read -r word pid <"$0"; [ "$word" = held ] && [ "$(tail -1 "$1")" = "$pid" ] && echo yes' "$STUB_ARGS.held" "$STUB_ARGS.caff"
+says "  ... with caffeinate -i -s -w, so neither idle sleep nor sleep on power takes it" yes '^-i -s -w [0-9]+$'  sh -c 'paste -sd" " "$0"' "$STUB_ARGS.caff"
+says "  ... and lets go once the run is over" yes '^gone$'  released "$STUB_ARGS.caff.pid"
+rm -f "$STUB_ARGS".caff*
+runenv STUB_DO="$SAW"'exit 3' "$RUN" daily >/dev/null
+says "  ... a failed run too"                 yes '^gone$'  released "$STUB_ARGS.caff.pid"
+rm -f "$STUB_ARGS".caff*
+TODO_TIMEOUT=60 STUB_DO='sleep 30' "$RUN" daily >/dev/null 2>&1 </dev/null &
+runner=$!
+for _ in $(seq 50); do [ -s "$STUB_ARGS.caff.pid" ] && break; sleep 0.1; done
+kill -TERM "$runner"; wait "$runner"
+says "  ... and a run stopped by a signal"    yes '^gone$'  released "$STUB_ARGS.caff.pid"
+rm -f "$STUB_ARGS".caff*
+fresh
+says "with no caffeinate the run still goes ahead" yes '^exit=0 daily: wrote the note and 6 items$'  runenv TODO_CAFFEINATE="$WORK/nocaffeinate" "$RUN" daily
+says "  ... and says so in the log"           yes ' daily: no caffeinate at .*/nocaffeinate, so the Mac may sleep during the run$'  cat "$TODO_LOG_DIR/2026-12-07-daily.log"
+says "  ... printing only the outcome"        yes '^1$'  sh -c '"$0" daily </dev/null 2>&1 | wc -l | tr -d " "' "$RUN"
+fresh; : >"$TODO_LOG_DIR/2026-12-07-daily.log"
+says "with no TODO_CAFFEINATE it uses /usr/bin/caffeinate, a full path launchd's PATH can't hide" yes '^exit=0 daily: wrote the note and 6 items no warning$'  sh -c 'out="$(env -u TODO_CAFFEINATE "$0" daily 2>&1 </dev/null)"; rc=$?; grep -q "no caffeinate" "$1" && w=warned || w="no warning"; echo "exit=$rc $out $w"' "$RUN" "$TODO_LOG_DIR/2026-12-07-daily.log"
+
+echo "run-unattended: the log says how the Mac woke, how long the run took, and what a failed claude said"
+LOG="$TODO_LOG_DIR/2026-12-07-daily.log"
+rm -f "$TODO_LOG_DIR"/*.err; fresh; : >"$LOG"
+run daily >/dev/null
+says "a run logs its start and the wake it started in" yes '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:]{8} daily: started in a full wake$'  head -1 "$LOG"
+fresh; : >"$LOG"
+runenv STUB_SYSTEMSTATE='Current System Capabilities are: CPU Network' "$RUN" daily >/dev/null
+says "  ... a dark wake when the system is up without graphics" yes ' daily: started in a dark wake$'  head -1 "$LOG"
+for how in "STUB_SYSTEMSTATE=" "STUB_PMSET_EXIT=1" "TODO_PMSET=$WORK/nopmset"; do
+  fresh; : >"$LOG"
+  runenv "$how" "$RUN" daily >/dev/null
+  says "  ... and an unknown wake, rather than a guess, with $how" yes ' daily: started, wake unknown$'  head -1 "$LOG"
+done
+fresh; : >"$LOG"
+runenv STUB_DO='sleep 2; '"$STUB_DO" "$RUN" daily >/dev/null
+says "a run logs how long it took, just before the outcome" yes ' daily: took ([2-9]|[1-9][0-9]+)s$'  sh -c 'tail -2 "$0" | head -1' "$LOG"
+says "  ... and leaves no failure file when it succeeds" yes '^none$'  sh -c 'ls "$0"/*.err 2>/dev/null || echo none' "$TODO_LOG_DIR"
+fresh
+runenv STUB_DO='echo "the network call stalled" >&2' STUB_EXIT=3 "$RUN" daily >/dev/null
+ERR="$(ls "$TODO_LOG_DIR"/2026-12-07-daily-*.err 2>/dev/null | head -1)"
+says "a failed claude run keeps its stderr in a file of its own, next to the log" yes '^the network call stalled$'  sed -n '/^--- stderr$/,$p' "$ERR"
+says "  ... with its timing and exit status" yes '^started [0-9-]{10} [0-9:]{8} in a full wake, ended [0-9-]{10} [0-9:]{8}, took [0-9]+s, exit 3$'  head -1 "$ERR"
+says "  ... readable only by you"             yes '^600$'  stat -f %Lp "$ERR"
+says "  ... while the day's log keeps the stderr too" yes '^the network call stalled$'  cat "$LOG"
+rm -f "$TODO_LOG_DIR"/*.err; fresh
+runenv TODO_TIMEOUT=1 STUB_DO='sleep 5' "$RUN" daily >/dev/null
+says "a run stopped at its timeout keeps one too" yes ', exit 124$'  sh -c 'head -1 "$0"/2026-12-07-daily-*.err' "$TODO_LOG_DIR"
+rm -f "$TODO_LOG_DIR"/*.err; fresh
+runenv STUB_SAYS="UNATTENDED: fail vault pull timed out" "$RUN" daily >/dev/null
+says "  ... and so does a run that said fail"  yes ', exit 0$'  sh -c 'head -1 "$0"/2026-12-07-daily-*.err' "$TODO_LOG_DIR"
+rm -f "$TODO_LOG_DIR"/*.err
+runenv -u VAULT "$RUN" daily >/dev/null
+says "a fail before claude starts keeps none" yes '^none$'  sh -c 'ls "$0"/*.err 2>/dev/null || echo none' "$TODO_LOG_DIR"
+touch "$TODO_LOG_DIR/2026-11-23-daily-083012-123.err" "$TODO_LOG_DIR/2026-12-01-eod-173001-456.err"
+fresh; run daily >/dev/null
+says "failure files are kept 14 days, as the logs are" yes '^2026-12-01-eod-173001-456\.err$'  sh -c 'ls "$0" | grep "\.err$" | paste -sd" " -' "$TODO_LOG_DIR"
+rm -f "$TODO_LOG_DIR"/*.err
+
 echo "schedule.py: the launchd templates, filled and checked, with nothing installed"
 SCHED="$HERE/../launchd/schedule.py"
 says "schedule.py with no job prints usage and exits 2" yes '^exit=2 usage: schedule\.py render daily\|eod, or check daily\|eod\|PLIST$'  runenv python3 "$SCHED" render lunch
@@ -1539,6 +1631,19 @@ touch "$AUTH/hang"
 says "  ... or gives no answer in time"       yes '^exit=1 .*fail +sign-in: claude auth status gave no answer in 1s( |$)'  oneline runenv CLAUDE_BIN="$AUTH/claude" TODO_COMMANDS_DIR="$WORK/readycmd" \
   python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import schedule; schedule.TIMEOUT = 1; sys.exit(schedule.main(["check", "daily"]))' "$(dirname "$SCHED")"
 rm -f "$AUTH/hang"
+
+# A sleeping Mac runs the daily at its next wake, which may be a dark wake of seconds.
+signed claude.ai +30
+says "check passes a daily the Mac wakes for" yes '^exit=0 (.* )?ok +wake: pmset wakes the Mac at 8:25AM weekdays only, before the 08:30 start( |$)'  oneline check daily
+NOREPEAT=$'Scheduled power events:\n [0]  wake at 12/22/2026 03:00:00 by com.apple.alarm.user-invisible'
+says "check warns, and passes, when nothing wakes the Mac before the daily" yes '^exit=0 (.* )?warn +wake: no repeating wake before the 08:30 start, so a sleeping Mac runs the daily late in a short dark wake; set one with: sudo pmset repeat wakeorpoweron MTWRF 08:25:00 \(pmset repeat keeps one wake time\)( |$)'  oneline runenv STUB_SCHED="$NOREPEAT" CLAUDE_BIN="$AUTH/claude" TODO_COMMANDS_DIR="$WORK/readycmd" python3 "$SCHED" check daily
+says "  ... or wakes it only after the start" yes 'warn +wake: no repeating wake before the 08:30 start'  oneline runenv STUB_SCHED=$'Repeating power events:\n  wakepoweron at 9:00AM weekdays only' CLAUDE_BIN="$AUTH/claude" TODO_COMMANDS_DIR="$WORK/readycmd" python3 "$SCHED" check daily
+says "  ... or only puts it to sleep"         yes 'warn +wake: no repeating wake before the 08:30 start'  oneline runenv STUB_SCHED=$'Repeating power events:\n  sleep at 8:00AM every day' CLAUDE_BIN="$AUTH/claude" TODO_COMMANDS_DIR="$WORK/readycmd" python3 "$SCHED" check daily
+says "  ... suggesting a wake five minutes before TODO_DAILY_AT" yes 'sudo pmset repeat wakeorpoweron MTWRF 06:55:00 '  oneline runenv STUB_SCHED="$NOREPEAT" TODO_DAILY_AT=07:00 CLAUDE_BIN="$AUTH/claude" TODO_COMMANDS_DIR="$WORK/readycmd" python3 "$SCHED" check daily
+says "check passes a daily whose Mac wakes in the afternoon for a later start" yes 'ok +wake: pmset wakes the Mac at 1:05PM every day, before the 13:10 start'  oneline runenv STUB_SCHED=$'Repeating power events:\n  wake at 1:05PM every day' TODO_DAILY_AT=13:10 CLAUDE_BIN="$AUTH/claude" TODO_COMMANDS_DIR="$WORK/readycmd" python3 "$SCHED" check daily
+says "check warns, and passes, when pmset can't say" yes '^exit=0 (.* )?warn +wake: pmset -g sched exited 1, so whether the Mac wakes before the 08:30 start is unknown( |$)'  oneline runenv STUB_PMSET_EXIT=1 CLAUDE_BIN="$AUTH/claude" TODO_COMMANDS_DIR="$WORK/readycmd" python3 "$SCHED" check daily
+says "  ... or isn't there"                   yes 'warn +wake: no pmset at .*/nopmset, so whether the Mac wakes before the 08:30 start is unknown'  oneline runenv TODO_PMSET="$WORK/nopmset" CLAUDE_BIN="$AUTH/claude" TODO_COMMANDS_DIR="$WORK/readycmd" python3 "$SCHED" check daily
+says "check leaves the wake out for the eod, which runs with the Mac in use" no 'wake:'  check eod
 
 echo "serve: the page and its routes, every read and write through todo.py"
 SERVE_DIR="$WORK/serve"

@@ -30,8 +30,10 @@ day="${TODO_TODAY:-$(date +%F)}"
 LOG_DIR="${TODO_LOG_DIR:-$HOME/Library/Logs/todo}"
 log="$LOG_DIR/$day-$mode.log"
 # A schedule shows nobody the output, so the outcome goes to the day's log as well.
-report() { echo "$mode: $*"; { echo "$(date '+%F %T') $mode: $*" >>"$log"; } 2>/dev/null; }
-fail() { report "$*" >&2; exit 1; }
+# note: a line for the log only, so the run still prints one line
+note() { { echo "$(date '+%F %T') $mode: $*" >>"$log"; } 2>/dev/null; }
+report() { note "took ${SECONDS}s"; echo "$mode: $*"; note "$*"; }
+fail() { [ -z "${errs:-}" ] || keep_errs; report "$*" >&2; exit 1; }
 # The C locale keeps month and day names in English, as the vault's paths spell them.
 on() { LC_ALL=C date -j -v"$1" -f %F "$day" "$2"; }
 mkdir -p "$LOG_DIR" || fail "cannot make $LOG_DIR"
@@ -39,10 +41,21 @@ mkdir -p "$LOG_DIR" || fail "cannot make $LOG_DIR"
 mkdir -p "$TODO_DIR" || fail "cannot make $TODO_DIR"
 # Keep the logs of today and the 13 days before it.
 oldest="$(on -13d +%F)"
-for f in "$LOG_DIR"/????-??-??-{daily,eod}.log; do
+for f in "$LOG_DIR"/????-??-??-{daily,eod}{.log,-*.err}; do
   name="${f##*/}"
   [[ -e "$f" && "${name:0:10}" < "$oldest" ]] && rm -f "$f"
 done
+
+# A run launchd started at a dark wake, with the display off, is one the Mac may sleep
+# through. pmset reports a dark wake as capabilities without Graphics.
+started="$(date '+%F %T')"
+caps="$("${TODO_PMSET:-/usr/bin/pmset}" -g systemstate 2>/dev/null | grep '^Current System Capabilities')"
+if [ $? -ne 0 ] || [ -z "$caps" ]; then wake=""
+elif [[ " $caps " == *" Graphics "* ]]; then wake=full
+elif [[ " $caps " == *" CPU "* ]]; then wake=dark
+else wake=""
+fi
+if [ -n "$wake" ]; then note "started in a $wake wake"; else note "started, wake unknown"; fi
 
 # launchd starts a job it missed during sleep at the next wake. An eod run on the morning
 # after would wipe the list that morning's daily wrote, so the schedule sets this.
@@ -85,6 +98,16 @@ grep -qE '^#+ Unattended mode[[:space:]]*$' "$COMMANDS_DIR/$mode.md" ||
 TODO_WRITE_ROOT="${TODO_WRITE_ROOT:-$VAULT}"
 export TODO_DIR TODO_WRITE_ROOT
 
+# launchd starts a job the Mac slept through at its next wake, which may be a dark wake
+# of a few seconds, and the run freezes when the Mac sleeps again. An assertion holds it
+# awake until this shell exits, however it exits. A full path, since launchd's PATH is short.
+CAFFEINATE="${TODO_CAFFEINATE:-/usr/bin/caffeinate}"
+if [ -x "$CAFFEINATE" ]; then
+  "$CAFFEINATE" -i -s -w $$ </dev/null >/dev/null 2>&1 &
+else
+  note "no caffeinate at $CAFFEINATE, so the Mac may sleep during the run"
+fi
+
 # One run at a time: launchd starts every job it missed during sleep at the next wake, so
 # the daily and eod can start together. The kernel drops the lock when this shell exits.
 WAIT="${TODO_LOCK_WAIT:-60}"
@@ -112,7 +135,18 @@ case $? in
 esac
 
 reply="$(mktemp)"
-trap 'rm -f "$reply"' EXIT
+errs="$(mktemp)"
+trap 'rm -f "$reply" "$errs"' EXIT
+# keep_errs: a failed run's timing and claude's stderr, in a file of its own next to the log
+ran=""
+keep_errs() {
+  [ -n "$ran" ] || return 0
+  local how="in a $wake wake"
+  [ -n "$wake" ] || how="with the wake unknown"
+  { echo "started $started $how, ended $(date '+%F %T'), took ${SECONDS}s, exit $status"
+    echo "--- stderr"; cat "$errs"
+  } >"$LOG_DIR/$day-$mode-$(date +%H%M%S)-$$.err" 2>/dev/null
+}
 
 # Drafts go here. claude starts in it, so reads it allows by default stay in this folder.
 scratch="$TODO_DIR/run/$mode"
@@ -199,14 +233,15 @@ flags=(--permission-mode dontAsk --setting-sources project --strict-mcp-config -
 [ -n "${TODO_MODEL:-}" ] && flags+=(--model "$TODO_MODEL")
 (umask "$login_umask" && cd "$scratch" && exec python3 "$here/with-timeout.py" "$TIMEOUT" \
   "$CLAUDE_BIN" -p "$prompt" --append-system-prompt "$values" "${flags[@]}" \
-  --allowedTools "${rules[@]}") </dev/null >"$reply" 2>&1 9>&- &
+  --allowedTools "${rules[@]}") </dev/null >"$reply" 2>"$errs" 9>&- &
 pid=$!
 # claude runs in its own process group, out of reach of a signal sent to this script's
 # group, so hand the signal on. A trapped signal ends `wait` early; wait again for the stop.
 trap 'kill -TERM "$pid" 2>/dev/null' TERM INT HUP
 wait "$pid"; status=$?
 while kill -0 "$pid" 2>/dev/null; do wait "$pid"; status=$?; done
-{ echo "--- $(date '+%F %T')"; cat "$reply"; } >>"$log"
+ran=1
+{ echo "--- $(date '+%F %T')"; cat "$reply" "$errs"; } >>"$log"
 [ "$status" -ne 124 ] || fail "claude did not finish in ${TIMEOUT}s, see $log"
 [ "$status" -eq 0 ] || fail "claude exited $status, see $log"
 result="$(grep -E '^UNATTENDED: (ok|fail)( |$)' "$reply" | tail -1)"

@@ -521,6 +521,7 @@ the job, from your environment or from an installed plist, and prints a line for
 | `claude` | `CLAUDE_BIN` is found on the job's `PATH` |
 | `sign-in` | `claude auth status`, run with that environment, says it is signed in |
 | `jira` | `jira me`, run with that environment, finds jira's config and a token; otherwise it warns, never fails |
+| `wake` | daily only: `pmset -g sched` has a repeating wake or power-on before the start; otherwise it warns, never fails (see [Sleeping Mac](#sleeping-mac)) |
 
 `sign-in` names the method claude reports and when a claude.ai login ends. It warns when that is
 less than 7 days off, since the login can end up to 3 days before the date shown. It
@@ -563,6 +564,29 @@ run then archives the unread list and adds its ticks to "Yesterday, I" (see
 [Lifecycle](#lifecycle)). A wake after both times starts the daily and eod together: the
 run lock lets one through and the other skips. The runner writes its own log, so the
 plists set no `StandardOutPath`.
+
+### Sleeping Mac
+
+If the Mac is asleep at 08:30, launchd starts the daily at the next wake. That wake may be
+a dark wake (Power Nap or a network check, display off), which lasts a few seconds before
+the Mac sleeps again. The run freezes, its network calls stall, and its timers run out, so
+the note comes out thin or not at all.
+
+The runner holds `caffeinate -i -s` until it exits, which keeps a wake from ending in
+idle sleep. `-s` holds only on AC power, and a Mac with its lid closed on battery can
+still sleep. Each run's log starts with the wake it began in (`full`, `dark` or
+`unknown`, from `pmset -g systemstate`) and ends with how long it took. A failed run keeps
+claude's stderr and its timing in a `<day>-<mode>-<time>-<pid>.err` file next to the log.
+
+Better still, wake the Mac before the run, five minutes ahead of the daily:
+
+```sh
+sudo pmset repeat wakeorpoweron MTWRF 08:25:00
+```
+
+`pmset repeat` keeps one wake time and one sleep time, so this replaces any repeating
+wake already set. `pmset -g sched` shows it, and `schedule.py check daily` warns when it
+is missing.
 
 ## Config
 
