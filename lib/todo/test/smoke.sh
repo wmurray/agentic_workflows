@@ -1632,6 +1632,19 @@ says "  ... or gives no answer in time"       yes '^exit=1 .*fail +sign-in: clau
   python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import schedule; schedule.TIMEOUT = 1; sys.exit(schedule.main(["check", "daily"]))' "$(dirname "$SCHED")"
 rm -f "$AUTH/hang"
 
+# A sleeping Mac runs the daily at its next wake, which may be a dark wake of seconds.
+signed claude.ai +30
+says "check passes a daily the Mac wakes for" yes '^exit=0 (.* )?ok +wake: pmset wakes the Mac at 8:25AM weekdays only, before the 08:30 start( |$)'  oneline check daily
+NOREPEAT=$'Scheduled power events:\n [0]  wake at 12/22/2026 03:00:00 by com.apple.alarm.user-invisible'
+says "check warns, and passes, when nothing wakes the Mac before the daily" yes '^exit=0 (.* )?warn +wake: no repeating wake before the 08:30 start, so a sleeping Mac runs the daily late in a short dark wake; set one with: sudo pmset repeat wakeorpoweron MTWRF 08:25:00 \(pmset repeat keeps one wake time\)( |$)'  oneline runenv STUB_SCHED="$NOREPEAT" CLAUDE_BIN="$AUTH/claude" TODO_COMMANDS_DIR="$WORK/readycmd" python3 "$SCHED" check daily
+says "  ... or wakes it only after the start" yes 'warn +wake: no repeating wake before the 08:30 start'  oneline runenv STUB_SCHED=$'Repeating power events:\n  wakepoweron at 9:00AM weekdays only' CLAUDE_BIN="$AUTH/claude" TODO_COMMANDS_DIR="$WORK/readycmd" python3 "$SCHED" check daily
+says "  ... or only puts it to sleep"         yes 'warn +wake: no repeating wake before the 08:30 start'  oneline runenv STUB_SCHED=$'Repeating power events:\n  sleep at 8:00AM every day' CLAUDE_BIN="$AUTH/claude" TODO_COMMANDS_DIR="$WORK/readycmd" python3 "$SCHED" check daily
+says "  ... suggesting a wake five minutes before TODO_DAILY_AT" yes 'sudo pmset repeat wakeorpoweron MTWRF 06:55:00 '  oneline runenv STUB_SCHED="$NOREPEAT" TODO_DAILY_AT=07:00 CLAUDE_BIN="$AUTH/claude" TODO_COMMANDS_DIR="$WORK/readycmd" python3 "$SCHED" check daily
+says "check passes a daily whose Mac wakes in the afternoon for a later start" yes 'ok +wake: pmset wakes the Mac at 1:05PM every day, before the 13:10 start'  oneline runenv STUB_SCHED=$'Repeating power events:\n  wake at 1:05PM every day' TODO_DAILY_AT=13:10 CLAUDE_BIN="$AUTH/claude" TODO_COMMANDS_DIR="$WORK/readycmd" python3 "$SCHED" check daily
+says "check warns, and passes, when pmset can't say" yes '^exit=0 (.* )?warn +wake: pmset -g sched exited 1, so whether the Mac wakes before the 08:30 start is unknown( |$)'  oneline runenv STUB_PMSET_EXIT=1 CLAUDE_BIN="$AUTH/claude" TODO_COMMANDS_DIR="$WORK/readycmd" python3 "$SCHED" check daily
+says "  ... or isn't there"                   yes 'warn +wake: no pmset at .*/nopmset, so whether the Mac wakes before the 08:30 start is unknown'  oneline runenv TODO_PMSET="$WORK/nopmset" CLAUDE_BIN="$AUTH/claude" TODO_COMMANDS_DIR="$WORK/readycmd" python3 "$SCHED" check daily
+says "check leaves the wake out for the eod, which runs with the Mac in use" no 'wake:'  check eod
+
 echo "serve: the page and its routes, every read and write through todo.py"
 SERVE_DIR="$WORK/serve"
 # sv <cmd...>: run against the server's todo dir

@@ -161,6 +161,43 @@ def jira(env):
     return "ok", "jira finds its config and a token with the job's environment"
 
 
+# launchd's Weekday (0 and 7 are Sunday) as the day letters `pmset repeat` takes.
+PMSET_DAYS = "UMTWRFSU"
+REPEAT_WAKE_RE = re.compile(r"^\s*(wake|poweron|wakepoweron) at (\d{1,2}):(\d{2})\s*([AP]M)\b(.*)$", re.I)
+
+
+def wake(job):
+    slots = job.get("StartCalendarInterval") or []
+    if isinstance(slots, dict):
+        slots = [slots]
+    start = min((s.get("Hour", 0), s.get("Minute", 0)) for s in slots) if slots else (0, 0)
+    at = f"{start[0]:02}:{start[1]:02}"
+    unknown = f"so whether the Mac wakes before the {at} start is unknown"
+    pmset = os.environ.get("TODO_PMSET") or "/usr/bin/pmset"
+    try:
+        done = subprocess.run([pmset, "-g", "sched"], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                              timeout=TIMEOUT)
+    except OSError:
+        return "warn", f"no pmset at {pmset}, {unknown}"
+    except subprocess.TimeoutExpired:
+        return "warn", f"pmset -g sched gave no answer in {TIMEOUT}s, {unknown}"
+    if done.returncode != 0:
+        return "warn", f"pmset -g sched exited {done.returncode}, {unknown}"
+    _, _, repeating = done.stdout.partition("Repeating power events:")
+    for line in repeating.splitlines():
+        m = REPEAT_WAKE_RE.match(line)
+        if not m:
+            continue
+        hour = int(m[2]) % 12 + (12 if m[4].upper() == "PM" else 0)
+        if (hour, int(m[3])) < start:
+            return "ok", f"pmset wakes the Mac at {m[2]}:{m[3]}{m[4].upper()}{m[5].rstrip()}, before the {at} start"
+    minutes = max(start[0] * 60 + start[1] - 5, 0)
+    days = "".join(dict.fromkeys(PMSET_DAYS[s["Weekday"] % 8] for s in slots if "Weekday" in s)) or "MTWRFSU"
+    return "warn", (f"no repeating wake before the {at} start, so a sleeping Mac runs the daily late in a short "
+                    f"dark wake; set one with: sudo pmset repeat wakeorpoweron {days} "
+                    f"{minutes // 60:02}:{minutes % 60:02}:00 (pmset repeat keeps one wake time)")
+
+
 def runner(path):
     if not os.path.isfile(path):
         raise Refused(f"no runner at {path}")
@@ -217,6 +254,9 @@ def cmd_check(target):
         results.append((level, "sign-in", detail))
     level, detail = jira(env)
     results.append((level, "jira", detail))
+    if job.get("ProgramArguments", [None] * 3)[2:3] == ["daily"]:
+        level, detail = wake(job)
+        results.append((level, "wake", detail))
     for level, what, detail in results:
         print(f"{level:<5} {what}: {detail}")
     return 1 if any(level == "fail" for level, _, _ in results) else 0
